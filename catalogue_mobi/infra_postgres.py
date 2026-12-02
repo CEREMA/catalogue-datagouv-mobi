@@ -416,6 +416,15 @@ class PostgresDocumentStore:
             rows = cur.fetchall()
         return [Document(id=id, label=label, text=text) for id, label, text in rows]
 
+    def count_pending(self) -> int:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                sql.SQL("SELECT count(*) FROM {} WHERE embedding IS NULL;").format(
+                    self._table
+                )
+            )
+            return cur.fetchone()[0]
+
     def save_embeddings(self, embeddings: dict[str, Vector]) -> None:
         with self._conn.cursor() as cur:
             execute_values(

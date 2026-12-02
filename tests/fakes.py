@@ -112,5 +112,8 @@ class InMemoryDocumentStore:
         todo = [d for d in self.documents.values() if d.id not in self.embeddings]
         return todo[:limit]
 
+    def count_pending(self) -> int:
+        return sum(d.id not in self.embeddings for d in self.documents.values())
+
     def save_embeddings(self, embeddings: dict[str, list[float]]) -> None:
         self.embeddings.update(embeddings)
