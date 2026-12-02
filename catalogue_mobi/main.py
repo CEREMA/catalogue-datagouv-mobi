@@ -8,6 +8,7 @@ run (table `imports`, en base et dans Grist).
 """
 
 import argparse
+import sys
 from datetime import date, datetime, time, timezone
 
 import polars as pl
@@ -34,7 +35,7 @@ from catalogue_mobi.constants import (
     IMPORT_COLUMNS,
     ONTOLOGY_TABLE,
 )
-from catalogue_mobi.grist_sync import Desired, TableSpec, push
+from catalogue_mobi.grist_sync import Desired, SchemaError, TableSpec, push
 from catalogue_mobi.guards import GuardError
 from catalogue_mobi.infra_catalog import fetch_catalog
 from catalogue_mobi.infra_grist import GristApi
@@ -404,6 +405,8 @@ def main():
     try:
         init_db(conn)
         args.func(args, conn)
+    except (GuardError, SchemaError) as erreur:  # refus attendu, pas un bug
+        sys.exit(str(erreur))
     finally:
         conn.close()
 

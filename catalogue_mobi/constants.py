@@ -88,7 +88,7 @@ GRIST_EXPORTS = {
 }
 GRIST_DESCRIPTION_MAX_CHARS = 1000
 # `export --short` : rattachements par embeddings gardés ; `attach` en calcule DEFAULT_K par jeu
-SHORT_MAX_RANK = 5
+SHORT_MAX_RANK = 3
 SHORT_MAX_DISTANCE = 0.5
 
 # Modèle d'embeddings
@@ -100,7 +100,7 @@ DEFAULT_MAX_SEQ_LENGTH = 1024
 BGE_QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: "
 
 # Valeurs par défaut de la ligne de commande
-DEFAULT_K = SHORT_MAX_RANK  # au moins le rang gardé par l'export allégé
+DEFAULT_K = 5  # >= SHORT_MAX_RANK : seuil relevable sans recalcul
 DEFAULT_ENCODE_BATCH_SIZE = 32
 DEFAULT_DB_BATCH_SIZE = 1024
 
@@ -123,6 +123,7 @@ GRIST_PUSH_VIEWS = {
 GRIST_VALIDATION_COLUMN = "validation_manuelle"
 GRIST_BATCH_SIZE = 500  # lignes par requête d'écriture
 GRIST_SQL_PAGE_SIZE = 5000  # lignes par requête de lecture
+GRIST_PROGRESS_ROWS = 5000  # avancement affiché toutes les N lignes lues ou écrites
 # Garde-fou du push : refusé si une table perd (obsolètes + suppressions) plus de max(GRIST_MAX_REMOVALS, GRIST_MAX_REMOVAL_RATIO x ses lignes)
 GRIST_MAX_REMOVALS = 500
 GRIST_MAX_REMOVAL_RATIO = 0.02

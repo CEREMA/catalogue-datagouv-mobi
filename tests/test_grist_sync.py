@@ -209,6 +209,18 @@ def test_dry_run_writes_nothing():
     assert len(plans["Rattachements"].adds) == 3
 
 
+def test_dry_run_reports_guard_without_raising(capsys):
+    grist = make_grist()
+    run(grist, desired(BASE))
+    grist.writes.clear()
+
+    plans = run(grist, desired(BASE[:1]), max_removals=1, max_ratio=0, dry_run=True)
+
+    assert "Push Grist bloqué" in capsys.readouterr().out
+    assert len(plans["Rattachements"].deletes) == 2
+    assert grist.writes == []
+
+
 def test_initial_push_leaves_apparu_le_empty():
     grist = make_grist()
 
@@ -294,3 +306,16 @@ def test_check_export_count(count, previous, blocked):
             check_export_count(count, previous, 0.95)
     else:
         check_export_count(count, previous, 0.95)
+
+
+def test_broken_reference_is_replaced():
+    grist = make_grist()
+    run(grist, desired(BASE))
+    broken = grist.rows("Rattachements")[0]["id"]
+    grist.set("Rattachements", broken, jeu=6.86e23)  # id tout en chiffres lu comme un nombre
+    grist.writes.clear()
+
+    run(grist, desired(BASE))
+
+    assert grist.writes == [("add", "Rattachements", 1), ("delete", "Rattachements", 1)]
+    assert len(couples_in(grist)) == 3

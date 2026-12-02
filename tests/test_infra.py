@@ -4,6 +4,7 @@ import pytest
 
 from catalogue_mobi.infra_catalog import latest_export_urls
 from catalogue_mobi.infra_csv import read_resource_stats
+from catalogue_mobi.infra_grist import decode_cell
 
 
 def _resource(title, fmt="csv"):
@@ -58,4 +59,36 @@ def test_read_resource_stats(tmp_path):
         {"id": "b", "last_update": None, "schemas": None},
         {"id": "c", "last_update": "2023-06-29T00:00:00", "schemas": None},
         {"id": "d", "last_update": "2025-02-03T04:05:06", "schemas": None},
+    ]
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ({"type": "Buffer", "data": [105, 0, 0, 0, 0]}, 0),  # référence vide encodée
+        ({"type": "Buffer", "data": [105, 7, 1, 0, 0]}, 263),
+        ({"type": "Buffer", "data": [91, 1, 2]}, b"[\x01\x02"),  # autre encodage : brut
+        (12, 12),
+        ("texte", "texte"),
+        (None, None),
+    ],
+)
+def test_decode_cell(value, expected):
+    assert decode_cell(value) == expected
+
+
+def test_progress_prints_every_n_rows_and_at_end(capsys, monkeypatch):
+    from catalogue_mobi import infra_grist
+
+    monkeypatch.setattr(infra_grist, "GRIST_PROGRESS_ROWS", 1000)
+    progress = infra_grist._Progress("Jeux", "ajouts", 2500)
+    for _ in range(5):
+        progress.advance(500)
+    progress.end()
+
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split(" (")[0] for line in lines] == [
+        "Jeux : ajouts 1000/2500 lignes",
+        "Jeux : ajouts 2000/2500 lignes",
+        "Jeux : ajouts 2500/2500 lignes",
     ]

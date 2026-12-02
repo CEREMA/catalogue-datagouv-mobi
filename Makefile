@@ -1,6 +1,8 @@
 RUN = uv run python -m catalogue_mobi.main
 # `make update FORCE=1` : passe outre les garde-fous, une fois
 FORCE_FLAG = $(if $(FORCE),--force,)
+# `make push-grist INITIAL=1` : document rempli avant le suivi, ajouts sans date d'apparition
+INITIAL_FLAG = $(if $(INITIAL),--initial,)
 DUMP = catalogue_mobi.dump
 CONTAINER = catalogue_mobi_postgres
 
@@ -54,8 +56,8 @@ export: ## Écrit les tables à importer dans Grist (data/grist/)
 short-export: ## Idem, allégé pour l'import manuel dans Grist (taille, mémoire)
 	$(RUN) export --short
 
-push-grist: ## Pousse la différence vers Grist (FORCE=1 : sans garde-fou)
-	$(RUN) push-grist $(FORCE_FLAG)
+push-grist: ## Pousse la différence vers Grist (FORCE=1 : sans garde-fou ; INITIAL=1 : 1er push)
+	$(RUN) push-grist $(FORCE_FLAG) $(INITIAL_FLAG)
 
 push-grist-dry: ## Affiche ce que pousserait push-grist, sans rien écrire
 	$(RUN) push-grist --dry-run

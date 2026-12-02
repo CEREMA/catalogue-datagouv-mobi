@@ -240,3 +240,12 @@ Objectif : `make update` en cron sur une petite VM sans GPU.
 - **Journal** : table `imports` en base (référence du garde-fou de `fetch`) et
   `Imports` dans Grist. Une absence de run se voit à l'ancienneté du dernier
   `importe_le`.
+
+## 02/12/2026
+
+### Rattachements poussés : rang ≤ 3
+
+`SHORT_MAX_RANK` passe de 5 à 3 (mémoire du document Grist) ; toujours
+distance < 0,5. `attach` calcule toujours 5 rangs (`DEFAULT_K`) : le seuil
+peut remonter sans recalcul. Les couples trouvés par une règle restent
+poussés même avec une exclusion (`regles_exclus`), la décision est dans Grist.

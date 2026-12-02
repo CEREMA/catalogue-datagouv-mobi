@@ -166,9 +166,12 @@ def check_schema(
 def _logical(value, column: GristColumn | None, keys_by_id: dict[str, dict]):
     """Valeur d'une clé ou d'une référence telle que le code la connaît :
     l'id du jeu, du sous-thème... (Grist stocke un numéro de ligne pour une
-    colonne Référence)."""
+    colonne Référence ; une référence cassée, ex. un id tout en chiffres lu
+    comme un nombre à un import CSV, n'est pas un entier : introuvable)."""
     if column is not None and column.ref_table:
-        return keys_by_id.get(column.ref_table, {}).get(value) if value else None
+        if not isinstance(value, int) or isinstance(value, bool) or not value:
+            return None
+        return keys_by_id.get(column.ref_table, {}).get(value)
     return None if value in (None, "") else str(value)
 
 
@@ -437,16 +440,19 @@ def push(
     }
     protect_referenced(specs, plans, states, rows)
     text = summary(specs, plans)
-    print(text)
-
     violations = check_removals(plans, max_removals, max_ratio)
     if violations and not force:
-        raise GuardError(
+        message = (
             "Push Grist bloqué, trop de lignes retirées (`--force` pour appliquer) :\n"
             + "\n".join(violations)
             + "\n"
             + text
         )
+        if not dry_run:
+            raise GuardError(message)
+        print(message)
+        return plans
+    print(text)
     if not dry_run:
         apply(client, store, specs, plans, states, today)
     return plans
