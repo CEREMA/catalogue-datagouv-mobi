@@ -250,3 +250,10 @@ Objectif : `make update` en cron sur une petite VM sans GPU.
 distance < 0,5. `attach` calcule toujours 5 rangs (`DEFAULT_K`) : le seuil
 peut remonter sans recalcul. Les couples trouvés par une règle restent
 poussés même avec une exclusion (`regles_exclus`), la décision est dans Grist.
+
+### Jeux : vues retirées du push, formats triés
+
+Premier `make update` complet : 75 416 jeux réécrits sur 75 588. Entre deux
+exports, `vues` change pour tous les jeux (métrique recalculée par data.gouv),
+et `formats` change d'ordre pour 32 445 (même contenu). `vues` n'est plus
+poussée (toujours dans `make export`) ; les formats sont triés à la lecture.

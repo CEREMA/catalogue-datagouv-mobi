@@ -16,6 +16,8 @@ Celles des vues poussées (`grist_organisations`, `grist_jeux_court`,
 | Rattachements | `obsolete_le` | **Date** |
 
 Clés : `id_organisation`, `id_jeu`, `id_sous_theme`, `jeu` + `sous_theme`.
+Jeux : pas de `vues` (elles changent pour tous les jeux à chaque export, tout
+serait réécrit chaque jour) ; seulement dans `make export`.
 `jeu`, `sous_theme`, `organisation` : Référence ou Text.
 
 ## Colonnes Grist (Rattachements)

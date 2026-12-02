@@ -11,6 +11,7 @@ from catalogue_mobi.pipeline import (
     ontology_documents,
     organization_metadata,
     organizations,
+    sorted_formats,
 )
 from catalogue_mobi.ports import Document
 from tests.fakes import FakeEmbedder, InMemoryDocumentStore
@@ -258,3 +259,16 @@ def test_ontology_documents_uses_human_label_when_present():
     [doc] = ontology_documents([row])
 
     assert (doc.id, doc.label) == ("velo/stationnement_velo", "Stationnement vélo")
+
+
+@pytest.mark.parametrize(
+    "cell, expected",
+    [
+        ("csv,xls,json,shp,doc", "csv,doc,json,shp,xls"),
+        ("csv, json,csv", "csv,json"),
+        ("", ""),
+        (None, None),
+    ],
+)
+def test_sorted_formats(cell, expected):
+    assert sorted_formats(cell) == expected

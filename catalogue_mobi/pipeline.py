@@ -51,6 +51,14 @@ def dataset_documents(
     ]
 
 
+def sorted_formats(cell: str | None) -> str | None:
+    """Formats des ressources, sans doublon et triés : l'export data.gouv.fr
+    ne les donne pas toujours dans le même ordre (faux changement poussé
+    vers Grist sinon)."""
+    formats = sorted({f.strip() for f in (cell or "").split(",") if f.strip()})
+    return ",".join(formats) or cell
+
+
 def dataset_metadata(rows: Iterable[dict]) -> list[dict]:
     """Métadonnées data.gouv d'un jeu de données (organisation par id,
     popularité, dates...), indépendantes du texte embeddé. La description
@@ -67,7 +75,7 @@ def dataset_metadata(rows: Iterable[dict]) -> list[dict]:
             "last_modified": row["last_modified"],
             "harvest_modified_at": row["harvest.modified_at"],
             "archived_at": archived_at(row),
-            "formats": row["resources_formats"],
+            "formats": sorted_formats(row["resources_formats"]),
             "tags": row["tags"],
             "description": clean_description(row["description"])[
                 :GRIST_DESCRIPTION_MAX_CHARS

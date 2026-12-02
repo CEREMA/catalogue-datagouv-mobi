@@ -199,13 +199,14 @@ SELECT d.id AS id_jeu,
        d.views AS vues
 FROM dataset d;
 
--- Variante allégée pour l'import manuel (Grist limite un fichier à 30 Mo) :
--- description courte, pas d'url (formule Grist :
--- "https://www.data.gouv.fr/datasets/" + $id_jeu)
+-- Variante allégée pour l'import manuel (Grist limite un fichier à 30 Mo) et
+-- pour `push-grist` : description courte, pas d'url (formule Grist :
+-- "https://www.data.gouv.fr/datasets/" + $id_jeu), pas de vues (elles
+-- changent pour tous les jeux à chaque export : tout serait réécrit chaque jour)
 CREATE VIEW grist_jeux_court AS
 SELECT id_jeu, titre, organisation, left(description, 50) AS description,
        mots_cles, formats, schemas, cree_le, fiche_modifiee_le, donnees_maj_le,
-       archive_le, score_qualite, reutilisations, vues
+       archive_le, score_qualite, reutilisations
 FROM grist_jeux;
 
 -- Distance arrondie à 3 décimales
