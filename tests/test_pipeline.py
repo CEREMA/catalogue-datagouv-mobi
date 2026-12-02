@@ -11,6 +11,7 @@ from catalogue_mobi.pipeline import (
     ontology_documents,
     organization_metadata,
     organizations,
+    sorted_formats,
 )
 from catalogue_mobi.ports import Document
 from tests.fakes import FakeEmbedder, InMemoryDocumentStore
@@ -43,6 +44,24 @@ def test_embed_pending(n_docs, already_embedded, batch_size, expected_batch_size
     assert [len(b) for b in embedder.batches] == expected_batch_sizes
     assert count == sum(expected_batch_sizes)
     assert store.pending(limit=n_docs + 1) == []
+
+
+def test_embed_pending_reports_progress_within_a_batch(capsys):
+    store = InMemoryDocumentStore()
+    store.sync(_docs(5))
+    embedder = FakeEmbedder()
+
+    embed_pending(store, embedder, batch_size=10, progress_every=2)
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "5 documents à embedder"
+    assert [line.split(" (")[0] for line in lines[1:]] == [
+        "2/5 documents embeddés",
+        "4/5 documents embeddés",
+        "5/5 documents embeddés",
+    ]
+    assert [len(b) for b in embedder.batches] == [2, 2, 1]
+    assert len(store.embeddings) == 5
 
 
 def test_embed_pending_stores_the_vector_of_each_document():
@@ -240,3 +259,16 @@ def test_ontology_documents_uses_human_label_when_present():
     [doc] = ontology_documents([row])
 
     assert (doc.id, doc.label) == ("velo/stationnement_velo", "Stationnement vélo")
+
+
+@pytest.mark.parametrize(
+    "cell, expected",
+    [
+        ("csv,xls,json,shp,doc", "csv,doc,json,shp,xls"),
+        ("csv, json,csv", "csv,json"),
+        ("", ""),
+        (None, None),
+    ],
+)
+def test_sorted_formats(cell, expected):
+    assert sorted_formats(cell) == expected

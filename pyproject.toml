@@ -15,6 +15,20 @@ dependencies = [
 embed = [
     "sentence-transformers>=3.0.0",
 ]
+# torch : build CUDA de PyPI (serveur GPU) ou build CPU (VM, sans bibliothèques nvidia)
+gpu = ["torch>=2.6"]
+cpu = ["torch>=2.6"]
+
+[tool.uv]
+conflicts = [[{ extra = "cpu" }, { extra = "gpu" }]]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", extra = "cpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [dependency-groups]
 dev = [

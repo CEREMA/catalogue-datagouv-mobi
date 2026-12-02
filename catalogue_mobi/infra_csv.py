@@ -33,6 +33,16 @@ def read_datasets(path: Path = DATASET_PATH) -> list[dict]:
     return df.to_dicts()
 
 
+def count_rows(path: Path) -> int:
+    """Lignes d'un export data.gouv.fr (lu en flux)."""
+    return (
+        pl.scan_csv(path, separator=";", infer_schema=False)
+        .select(pl.len())
+        .collect()
+        .item()
+    )
+
+
 def read_organizations(path: Path = ORGANIZATION_PATH) -> list[dict]:
     df = pl.read_csv(
         path,

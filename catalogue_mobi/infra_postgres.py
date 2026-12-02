@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 import os
 from pathlib import Path
 from typing import Iterable
@@ -13,6 +14,7 @@ from psycopg2.extras import execute_values
 from catalogue_mobi.constants import (
     DATASET_TABLE,
     EMBEDDING_DIM,
+    IMPORT_COLUMNS,
     KEYWORD_TABLE,
     LEGAL_CATEGORY_TABLE,
     MATCH_TABLE,
@@ -116,6 +118,34 @@ CREATE TABLE IF NOT EXISTS dataset_rule (
     exclus TEXT,
     PRIMARY KEY (dataset_id, ontology_id)
 );
+
+-- Journal des runs de `update` (copié dans la table Imports de Grist).
+-- `nb_jeux_export` : lignes du dernier export accepté, base du garde-fou de
+-- `fetch`. Hors de `reset-db` : c'est l'historique.
+CREATE TABLE IF NOT EXISTS imports (
+    id SERIAL PRIMARY KEY,
+    importe_le TIMESTAMPTZ NOT NULL DEFAULT now(),
+    statut TEXT NOT NULL,
+    etape_en_echec TEXT,
+    message TEXT,
+    nb_jeux_export INTEGER,
+    nb_jeux INTEGER,
+    nb_nouveaux INTEGER,
+    nb_modifies INTEGER,
+    nb_obsoletes INTEGER,
+    nb_supprimes INTEGER
+);
+
+-- Empreinte de ce que le code a écrit dans chaque ligne Grist (clé en JSON) :
+-- seules les lignes modifiées sont renvoyées. Perdue (reset-db, restore-db),
+-- elle se reconstruit en renvoyant chaque ligne une fois.
+CREATE TABLE IF NOT EXISTS grist_push (
+    doc_id TEXT NOT NULL,
+    table_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    empreinte TEXT NOT NULL,
+    PRIMARY KEY (doc_id, table_id, key)
+);
 """
 
 # Tables à importer dans Grist (une vue par table, colonnes en français).
@@ -125,10 +155,11 @@ DROP VIEW IF EXISTS grist_organisations, grist_jeux_court, grist_jeux,
     grist_couples_court, grist_couples, grist_rattachements_court,
     grist_rattachements, grist_rattachements_mots_cles, grist_rattachements_regles;
 
+-- Pas d'url (formule Grist : "https://www.data.gouv.fr/organizations/" +
+-- $id_organisation), comme pour les jeux
 CREATE VIEW grist_organisations AS
 SELECT o.id AS id_organisation,
        o.name AS nom,
-       'https://www.data.gouv.fr/organizations/' || o.id AS url,
        o.badges,
        o.is_certified::text AS certifiee,
        o.is_public_service::text AS service_public,
@@ -168,13 +199,14 @@ SELECT d.id AS id_jeu,
        d.views AS vues
 FROM dataset d;
 
--- Variante allégée pour l'import manuel (Grist limite un fichier à 30 Mo) :
--- description courte, pas d'url (formule Grist :
--- "https://www.data.gouv.fr/datasets/" + $id_jeu)
+-- Variante allégée pour l'import manuel (Grist limite un fichier à 30 Mo) et
+-- pour `push-grist` : description courte, pas d'url (formule Grist :
+-- "https://www.data.gouv.fr/datasets/" + $id_jeu), pas de vues (elles
+-- changent pour tous les jeux à chaque export : tout serait réécrit chaque jour)
 CREATE VIEW grist_jeux_court AS
 SELECT id_jeu, titre, organisation, left(description, 50) AS description,
        mots_cles, formats, schemas, cree_le, fiche_modifiee_le, donnees_maj_le,
-       archive_le, score_qualite, reutilisations, vues
+       archive_le, score_qualite, reutilisations
 FROM grist_jeux;
 
 -- Distance arrondie à 3 décimales
@@ -384,6 +416,15 @@ class PostgresDocumentStore:
             )
             rows = cur.fetchall()
         return [Document(id=id, label=label, text=text) for id, label, text in rows]
+
+    def count_pending(self) -> int:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                sql.SQL("SELECT count(*) FROM {} WHERE embedding IS NULL;").format(
+                    self._table
+                )
+            )
+            return cur.fetchone()[0]
 
     def save_embeddings(self, embeddings: dict[str, Vector]) -> None:
         with self._conn.cursor() as cur:
@@ -720,3 +761,98 @@ def export_view(conn, view: str, dest: Path) -> int:
             f,
         )
         return cur.rowcount
+
+
+def _text(value) -> str | None:
+    """Valeur telle qu'écrite dans un CSV d'export."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def view_rows(conn, view: str) -> tuple[list[str], list[dict]]:
+    """Colonnes et lignes d'une vue, valeurs en texte (ou None)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            sql.SQL("SELECT * FROM {} ORDER BY 1;").format(sql.Identifier(view))
+        )
+        columns = [d.name for d in cur.description]
+        rows = [{c: _text(v) for c, v in zip(columns, row)} for row in cur]
+    return columns, rows
+
+
+class PostgresPushStore:
+    """Implémentation de `PushStore` : table `grist_push`, pour un document."""
+
+    def __init__(self, conn, doc_id: str):
+        self._conn = conn
+        self._doc_id = doc_id
+
+    def load(self, table: str) -> dict[tuple, str]:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT key, empreinte FROM grist_push WHERE doc_id = %s AND table_id = %s;",
+                (self._doc_id, table),
+            )
+            return {tuple(json.loads(k)): e for k, e in cur}
+
+    def save(self, table: str, entries: dict[tuple, str]) -> None:
+        with self._conn.cursor() as cur:
+            execute_values(
+                cur,
+                "INSERT INTO grist_push (doc_id, table_id, key, empreinte) VALUES %s "
+                "ON CONFLICT (doc_id, table_id, key) DO UPDATE SET "
+                "empreinte = EXCLUDED.empreinte;",
+                [
+                    (self._doc_id, table, json.dumps(list(k), ensure_ascii=False), e)
+                    for k, e in entries.items()
+                ],
+            )
+        self._conn.commit()
+
+    def forget(self, table: str, keys: list[tuple]) -> None:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM grist_push WHERE doc_id = %s AND table_id = %s "
+                "AND key = ANY(%s);",
+                (self._doc_id, table, [json.dumps(list(k), ensure_ascii=False) for k in keys]),
+            )
+        self._conn.commit()
+
+
+# --- Journal des runs -------------------------------------------------------
+
+
+def last_export_count(conn) -> int | None:
+    """Lignes du dernier export des jeux accepté par `fetch`."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT nb_jeux_export FROM imports WHERE nb_jeux_export IS NOT NULL "
+            "ORDER BY id DESC LIMIT 1;"
+        )
+        row = cur.fetchone()
+    return row[0] if row else None
+
+
+def save_import(conn, record: dict) -> dict:
+    """Enregistre un run ; retourne la ligne complète (avec `importe_le`)."""
+    conn.rollback()  # transaction éventuellement interrompue par l'erreur du run
+    fields = [f for f in IMPORT_FIELDS if f in record]
+    with conn.cursor() as cur:
+        cur.execute(
+            sql.SQL("INSERT INTO imports ({}) VALUES ({}) RETURNING {};").format(
+                sql.SQL(", ").join(map(sql.Identifier, fields)),
+                sql.SQL(", ").join([sql.Placeholder()] * len(fields)),
+                sql.SQL(", ").join(map(sql.Identifier, ["importe_le", *IMPORT_FIELDS])),
+            ),
+            [record[f] for f in fields],
+        )
+        row = cur.fetchone()
+    conn.commit()
+    return dict(zip(["importe_le", *IMPORT_FIELDS], row))
+
+
+# colonnes du journal écrites par le code (`importe_le` : défaut en base)
+IMPORT_FIELDS = [c for c in IMPORT_COLUMNS if c != "importe_le"]

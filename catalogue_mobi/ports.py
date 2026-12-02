@@ -35,6 +35,10 @@ class DocumentStore(Protocol):
         """Au plus `limit` documents sans embedding."""
         ...
 
+    def count_pending(self) -> int:
+        """Nombre de documents sans embedding."""
+        ...
+
     def save_embeddings(self, embeddings: dict[str, Vector]) -> None:
         """Enregistre les embeddings, indexés par id de document."""
         ...

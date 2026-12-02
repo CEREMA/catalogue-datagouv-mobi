@@ -87,9 +87,9 @@ GRIST_EXPORTS = {
     "grist_rattachements": "rattachements_embeddings.csv",
 }
 GRIST_DESCRIPTION_MAX_CHARS = 1000
-# `export --short` : rattachements par embeddings gardés (contre-exemples
-# compris) ; `attach` en calcule DEFAULT_K par jeu
-SHORT_MAX_RANK = 5
+# Rattachements par embeddings gardés par `push-grist` et `export --short` ;
+# `attach` en calcule DEFAULT_K par jeu
+SHORT_MAX_RANK = 3
 SHORT_MAX_DISTANCE = 0.5
 
 # Modèle d'embeddings
@@ -102,6 +102,46 @@ DEFAULT_MAX_SEQ_LENGTH = 1024
 BGE_QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: "
 
 # Valeurs par défaut de la ligne de commande
-DEFAULT_K = SHORT_MAX_RANK  # au moins le rang gardé par l'export allégé
+DEFAULT_K = 5  # >= SHORT_MAX_RANK : seuil relevable sans recalcul
 DEFAULT_ENCODE_BATCH_SIZE = 32
 DEFAULT_DB_BATCH_SIZE = 1024
+EMBED_PROGRESS_DOCS = 256  # avancement affiché tous les N documents embeddés
+
+# Garde-fou de `fetch` : export des jeux refusé s'il compte moins de ce ratio
+# de lignes du dernier export accepté
+FETCH_MIN_RATIO = 0.95
+
+# Push vers Grist (`push-grist`) : ids des tables dans le document Grist
+GRIST_TABLE_ORGANISATIONS = "Organisations"
+GRIST_TABLE_JEUX = "Jeux"
+GRIST_TABLE_ONTOLOGIE = "Ontologie"
+GRIST_TABLE_RATTACHEMENTS = "Rattachements"
+GRIST_TABLE_IMPORTS = "Imports"
+# table Grist -> vue SQL poussée (l'ontologie vient du CSV source)
+GRIST_PUSH_VIEWS = {
+    GRIST_TABLE_ORGANISATIONS: "grist_organisations",
+    GRIST_TABLE_JEUX: "grist_jeux_court",
+    GRIST_TABLE_RATTACHEMENTS: "grist_couples_court",
+}
+# Colonne Grist remplie par le client : non vide = rattachement validé
+GRIST_VALIDATION_COLUMN = "validation_manuelle"
+GRIST_BATCH_SIZE = 500  # lignes par requête d'écriture
+GRIST_SQL_PAGE_SIZE = 5000  # lignes par requête de lecture
+GRIST_PROGRESS_ROWS = 10000  # avancement affiché toutes les N lignes lues ou écrites
+# Garde-fou du push : refusé si une table perd (obsolètes + suppressions) plus
+# de max(GRIST_MAX_REMOVALS, GRIST_MAX_REMOVAL_RATIO x ses lignes)
+GRIST_MAX_REMOVALS = 500
+GRIST_MAX_REMOVAL_RATIO = 0.02
+# Journal des runs de `update` (table `imports` en base et Imports dans Grist)
+IMPORT_COLUMNS = [
+    "importe_le",
+    "statut",  # ok, forcé, bloqué, erreur
+    "etape_en_echec",
+    "message",
+    "nb_jeux_export",
+    "nb_jeux",
+    "nb_nouveaux",
+    "nb_modifies",
+    "nb_obsoletes",
+    "nb_supprimes",
+]

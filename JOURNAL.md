@@ -223,3 +223,37 @@ a un meilleur rang embeddings pour ce jeu, indépendante du seuil).
 
 À noter la colonne `autres_rattachements` est également très lourde en calculs,
 on l'a passée en trigger formula, à voir dans le temps si ça tient.
+
+### Automatisation jusqu'à Grist
+
+Objectif : `make update` en cron sur une petite VM sans GPU.
+
+- **Push par différence** (`make push-grist`) : l'état du document est relu à
+  chaque run plutôt que gardé en local ; empreintes des lignes écrites en base
+  (`grist_push`), pas dans Grist (mémoire du document)
+- **Rattachement disparu** : supprimé s'il n'a jamais été validé, sinon gardé
+  avec `obsolete_le`
+- **File à valider** : formule Grist `a_valider` sur la seule ligne : nouvelle
+  (`apparu_le`), non validée, non obsolète, `score > 0`. Une validation est
+  définitive : pas de remise en file si les déclencheurs changent
+- **Garde-fous** : export des jeux à moins de 95 % du dernier accepté ; push
+  retirant plus de max(500, 2 %) lignes d'une table. `FORCE=1` passe outre
+- **Journal** : table `imports` en base (référence du garde-fou de `fetch`) et
+  `Imports` dans Grist. Une absence de run se voit à l'ancienneté du dernier
+  `importe_le`.
+
+## 02/12/2026
+
+### Rattachements poussés : rang ≤ 3
+
+`SHORT_MAX_RANK` passe de 5 à 3 (mémoire du document Grist) ; toujours
+distance < 0,5. `attach` calcule toujours 5 rangs (`DEFAULT_K`) : le seuil
+peut remonter sans recalcul. Les couples trouvés par une règle restent
+poussés même avec une exclusion (`regles_exclus`), la décision est dans Grist.
+
+### Jeux : vues retirées du push, formats triés
+
+Premier `make update` complet : 75 416 jeux réécrits sur 75 588. Entre deux
+exports, `vues` change pour tous les jeux (métrique recalculée par data.gouv),
+et `formats` change d'ordre pour 32 445 (même contenu). `vues` n'est plus
+poussée (toujours dans `make export`) ; les formats sont triés à la lecture.

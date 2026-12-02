@@ -85,10 +85,12 @@ Pas d'aller-retour : le code calcule, Grist sert à décider.
   déclenchés (mots trouvés, rang, distance), sans seuil, filtrage ni agrégation.
   Données sur les jeux et producteurs : fraîcheur (comme la date "Mis à jour le"
   de data.gouv.fr), schémas, catégorie juridique (SIRENE). CSV de `data/grist/`.
-- **Grist** (widgets et formules, pas de code versionné) : import
-  (`rattachements.csv` en _Update existing records_ sur `jeu` + `sous_theme`),
-  validation manuelle, règle métier (filtres sur distance, mots trouvés et
-  exclus), vues par domaine et sous-thème, compteurs, publication.
+- **Grist** (widgets et formules, pas de code versionné) : alimenté par
+  `make push-grist` (différence seule, voir [Automatisation](#automatisation)),
+  ou par import manuel des CSV (`rattachements.csv` en _Update existing records_
+  sur `jeu` + `sous_theme`), validation manuelle, règle métier (filtres sur
+  distance, mots trouvés et exclus), vues par domaine et sous-thème, compteurs,
+  publication.
 - **Ontologie** : modifiée dans le CSV, par PR (voir plus bas).
 
 ## Installation
@@ -106,16 +108,18 @@ make test
 ## Utilisation
 
 ```bash
-make update      # tout, rejouable (cron)
+make update      # tout jusqu'au push Grist, journalisé, rejouable (cron)
 ```
 
 | Étape                 | Rôle                                                                                     |
 | --------------------- | ---------------------------------------------------------------------------------------- |
-| `make fetch`          | télécharge les derniers exports data.gouv.fr dans `data/catalog/`                        |
+| `make fetch`          | télécharge les derniers exports data.gouv.fr dans `data/catalog/` (garde-fou)            |
 | `make embed`          | synchronise ontologie, jeux, métadonnées ; embeddings manquants                          |
 | `make embed-ontology` | idem pour la seule ontologie (sans GPU, catalogue non relu)                              |
 | `make attach`         | rattachements par mots-clés (baseline), par règles et par embeddings (`k` plus proches)  |
 | `make enrich`         | catégorie juridique des producteurs (SIREN pas encore en cache)                          |
+| `make push-grist`     | pousse la différence vers le document Grist (garde-fou)                                  |
+| `make push-grist-dry` | affiche ce que pousserait `push-grist`, sans rien écrire                                 |
 | `make export`         | tables pour Grist dans `data/grist/` : rattachements toutes méthodes, et une par méthode |
 | `make short-export`   | idem, allégé pour l'import manuel dans Grist                                             |
 
@@ -131,6 +135,33 @@ make fetch && make embed && make dump-db
 scp root@<serveur>:~/catalogue-datagouv-mobi/catalogue_mobi.dump .
 make restore-db && make attach && make enrich && make export
 ```
+
+## Automatisation
+
+`make update` en cron sur une VM sans GPU (le delta quotidien s'embedde sur
+CPU), jusqu'au push vers Grist.
+
+1. `make install-cpu` (torch sans CUDA) ; `.env` : `GRIST_SERVER`,
+   `GRIST_DOC_ID`, `GRIST_API_KEY`.
+2. Document Grist créé à la main : cf [docs/grist.md](docs/grist.md).
+3. `make push-grist-dry`, puis la première fois `make push-grist INITIAL=1`
+   (lignes déjà présentes hors de la file à valider), avec `FORCE=1` si le
+   dry-run montre des retraits attendus (document importé avec d'autres filtres).
+4. Cron (`crontab -e` ; PATH : cron ne voit pas `~/.local/bin`, où est `uv`) :
+
+   ```cron
+   PATH=/home/<utilisateur>/.local/bin:/usr/bin:/bin
+   30 7 * * * cd ~/catalogue-datagouv-mobi && flock -n /tmp/catalogue_mobi.lock make update >> update.log 2>&1
+   ```
+
+Le push n'envoie que la différence avec le document, relu à chaque run, et
+n'écrit que les colonnes du code (empreintes des lignes écrites en base,
+`grist_push`). Rattachement disparu : supprimé s'il n'a
+jamais été validé, sinon daté dans `obsolete_le`.
+
+Garde-fous (`FORCE=1` pour passer outre) : export des jeux < 95 % du dernier
+accepté ; plus de max(500, 2 %) lignes retirées d'une table. Chaque run est
+journalisé dans `imports` (base) et `Imports` (Grist).
 
 ## Modifier l'ontologie
 
