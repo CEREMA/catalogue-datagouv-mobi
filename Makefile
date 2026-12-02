@@ -54,11 +54,6 @@ export: ## Écrit les tables à importer dans Grist (data/grist/)
 short-export: ## Idem, allégé pour l'import manuel dans Grist (taille, mémoire)
 	$(RUN) export --short
 
-grist-init: ## Crée les tables et colonnes Grist possédées par le code qui manquent
-	$(RUN) grist-init --dry-run
-	@printf "Créer ces tables et colonnes ? [o/N] " && read r && [ "$$r" = o ]
-	$(RUN) grist-init
-
 push-grist: ## Pousse la différence vers Grist (FORCE=1 : sans garde-fou)
 	$(RUN) push-grist $(FORCE_FLAG)
 

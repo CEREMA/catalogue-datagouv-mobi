@@ -29,14 +29,6 @@ EMPREINTE = "empreinte"  # déclencheurs du rattachement : à revalider ?
 APPARU_LE = "apparu_le"
 OBSOLETE_LE = "obsolete_le"
 
-# Type des colonnes créées par `grist-init` (sinon Any : Grist le devine)
-CREATION_TYPES = {
-    EMPREINTE_IMPORT: "Text",
-    EMPREINTE: "Text",
-    APPARU_LE: "Date",
-    OBSOLETE_LE: "Date",
-}
-
 
 class SchemaError(RuntimeError):
     """Le document Grist n'a pas les colonnes attendues : rien n'est poussé."""
@@ -113,10 +105,6 @@ class GristClient(Protocol):
 
     def delete_records(self, table: str, ids: list[int]) -> None: ...
 
-    def add_table(self, table: str, columns: dict[str, str]) -> None: ...
-
-    def add_columns(self, table: str, columns: dict[str, str]) -> None: ...
-
 
 # --- Colonnes ---------------------------------------------------------------
 
@@ -147,12 +135,6 @@ def required_columns(spec: TableSpec, view_columns: list[str]) -> list[str]:
     """Colonnes possédées par le code, qui doivent exister dans Grist."""
     extras = [APPARU_LE, OBSOLETE_LE] if spec.suivi else []
     return code_columns(spec, view_columns) + extras
-
-
-def creation_type(spec: TableSpec, column: str) -> str:
-    if column in spec.refs:
-        return f"Ref:{spec.refs[column]}"
-    return CREATION_TYPES.get(column, "Any")
 
 
 def _digest(row: dict) -> str:
@@ -198,7 +180,7 @@ def check_schema(
     if spec.suivi and validation_column not in columns:
         problems.append(
             f"{spec.id}.{validation_column} : colonne de validation introuvable "
-            "(nom réglé par GRIST_VALIDATION_COLUMN)"
+            "(GRIST_VALIDATION_COLUMN dans constants.py)"
         )
     return problems
 
@@ -450,7 +432,7 @@ def push(
     ]
     if problems:
         raise SchemaError(
-            "Schéma Grist inattendu (`make grist-init` crée les colonnes manquantes) :\n"
+            "Schéma Grist inattendu (colonnes à créer : docs/grist.md) :\n"
             + "\n".join(problems)
         )
 
@@ -478,39 +460,3 @@ def push(
     if not dry_run:
         apply(client, specs, plans, states, today)
     return plans
-
-
-def grist_init(
-    client: GristClient,
-    specs: list[TableSpec],
-    view_columns: dict[str, list[str]],
-    extra_tables: dict[str, dict[str, str]],
-    dry_run: bool = False,
-) -> list[str]:
-    """Crée les tables et colonnes possédées par le code qui manquent (jamais
-    de suppression ni de renommage). Retourne ce qui a été (ou serait) créé.
-
-    `extra_tables` : autres tables (journal des imports), colonne -> type."""
-    wanted = {
-        spec.id: {
-            name: creation_type(spec, name)
-            for name in required_columns(spec, view_columns[spec.id])
-        }
-        for spec in specs
-    }
-    wanted.update(extra_tables)
-    existing = set(client.tables())
-    created = []
-    for table, types in wanted.items():
-        if table not in existing:
-            created.append(f"table {table} ({', '.join(types)})")
-            if not dry_run:
-                client.add_table(table, types)
-            continue
-        current = client.columns(table)
-        missing = {name: t for name, t in types.items() if name not in current}
-        if missing:
-            created.append(f"{table} : {', '.join(missing)}")
-            if not dry_run:
-                client.add_columns(table, missing)
-    return created

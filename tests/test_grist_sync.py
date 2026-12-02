@@ -8,8 +8,8 @@ from catalogue_mobi.grist_sync import (
     SchemaError,
     TableSpec,
     empreinte,
-    grist_init,
     push,
+    required_columns,
 )
 from catalogue_mobi.guards import GuardError, check_export_count
 from tests.fakes import FakeGrist
@@ -66,9 +66,14 @@ def desired(couples, jeux=("j1", "j2")):
 
 
 def make_grist(text_keys=False):
+    """Document dont les colonnes ont été créées à la main (docs/grist.md)."""
     grist = FakeGrist()
-    view_columns = {t: d.columns for t, d in desired([]).items()}
-    grist_init(grist, SPECS, view_columns, {"Imports": {"statut": "Text"}})
+    for spec in SPECS:
+        names = required_columns(spec, desired([])[spec.id].columns)
+        grist.add_table(
+            spec.id,
+            {n: f"Ref:{spec.refs[n]}" if n in spec.refs else "Any" for n in names},
+        )
     grist.add_columns("Rattachements", {"validation": "Choice"})
     if text_keys:  # document importé de CSV : clés en texte, sans référence
         for table, name in [
@@ -282,18 +287,6 @@ def test_schema_problems_block_the_push():
     assert "Rattachements.validation" in str(erreur.value)
     assert "Jeux.titre : colonne formule" in str(erreur.value)
     assert grist.writes == []
-
-
-def test_grist_init_only_adds_missing_columns():
-    grist = make_grist()
-    del grist.data["Rattachements"]["columns"]["empreinte"]
-    view_columns = {t: d.columns for t, d in desired([]).items()}
-
-    created = grist_init(grist, SPECS, view_columns, {"Imports": {"statut": "Text"}})
-
-    assert created == ["Rattachements : empreinte"]
-    assert grist.data["Rattachements"]["columns"]["empreinte"].type == "Text"
-    assert grist.data["Rattachements"]["columns"]["jeu"].type == "Ref:Jeux"
 
 
 @pytest.mark.parametrize(

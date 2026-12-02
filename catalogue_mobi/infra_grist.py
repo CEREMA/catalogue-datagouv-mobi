@@ -143,22 +143,3 @@ class GristApi:
         for batch in _batches(ids):
             self._call("POST", self._table(table) + "/data/delete", batch)
         print(f"{table} : {len(ids)} lignes supprimées")
-
-    def add_table(self, table: str, columns: dict[str, str]) -> None:
-        body = {
-            "tables": [
-                {
-                    "id": table,
-                    "columns": [
-                        {"id": c, "fields": {"type": t}} for c, t in columns.items()
-                    ],
-                }
-            ]
-        }
-        self._call("POST", "/tables", body, idempotent=False)
-
-    def add_columns(self, table: str, columns: dict[str, str]) -> None:
-        body = {
-            "columns": [{"id": c, "fields": {"type": t}} for c, t in columns.items()]
-        }
-        self._call("POST", self._table(table) + "/columns", body, idempotent=False)

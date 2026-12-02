@@ -8,7 +8,6 @@ run (table `imports`, en base et dans Grist).
 """
 
 import argparse
-import os
 from datetime import date, datetime, time, timezone
 
 import polars as pl
@@ -35,7 +34,7 @@ from catalogue_mobi.constants import (
     IMPORT_COLUMNS,
     ONTOLOGY_TABLE,
 )
-from catalogue_mobi.grist_sync import Desired, TableSpec, grist_init, push
+from catalogue_mobi.grist_sync import Desired, TableSpec, push
 from catalogue_mobi.guards import GuardError
 from catalogue_mobi.infra_catalog import fetch_catalog
 from catalogue_mobi.infra_grist import GristApi
@@ -221,10 +220,6 @@ def grist_desired(conn) -> dict[str, Desired]:
     return desired
 
 
-def validation_column() -> str:
-    return os.getenv("GRIST_VALIDATION_COLUMN") or GRIST_VALIDATION_COLUMN
-
-
 def epoch(day: date) -> int:
     """Date au format de Grist : secondes epoch à minuit UTC."""
     return int(datetime.combine(day, time(), tzinfo=timezone.utc).timestamp())
@@ -237,7 +232,7 @@ def push_grist(args, conn) -> dict:
         GristApi.from_env(),
         GRIST_SPECS,
         desired,
-        validation_column(),
+        GRIST_VALIDATION_COLUMN,
         today=epoch(date.today()),
         max_removals=GRIST_MAX_REMOVALS,
         max_ratio=GRIST_MAX_REMOVAL_RATIO,
@@ -253,20 +248,6 @@ def push_grist(args, conn) -> dict:
         "nb_obsoletes": len(couples.obsoletes),
         "nb_supprimes": len(couples.deletes),
     }
-
-
-def init_grist(args, conn):
-    view_columns = {table: d.columns for table, d in grist_desired(conn).items()}
-    created = grist_init(
-        GristApi.from_env(),
-        GRIST_SPECS,
-        view_columns,
-        {GRIST_TABLE_IMPORTS: IMPORT_COLUMNS},
-        dry_run=args.dry_run,
-    )
-    verb = "À créer" if args.dry_run else "Créé"
-    for item in created or ["rien, le document a déjà toutes les colonnes"]:
-        print(f"{verb} : {item}")
 
 
 UPDATE_STEPS = [
@@ -402,9 +383,6 @@ def parse_args():
         help="Document rempli avant le suivi : lignes ajoutées sans date d'apparition "
         "(hors de la file à valider)",
     )
-    command(
-        "grist-init", init_grist, "Crée les tables et colonnes Grist manquantes"
-    ).add_argument("--dry-run", action="store_true", help="Liste sans rien créer")
     command("reset-db", reset_db, "Supprime et recrée les tables")
     sub = command("update", update, "Enchaîne toutes les étapes jusqu'à Grist (cron)")
     embed_options(sub)
