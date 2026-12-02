@@ -85,10 +85,12 @@ Pas d'aller-retour : le code calcule, Grist sert à décider.
   déclenchés (mots trouvés, rang, distance), sans seuil, filtrage ni agrégation.
   Données sur les jeux et producteurs : fraîcheur (comme la date "Mis à jour le"
   de data.gouv.fr), schémas, catégorie juridique (SIRENE). CSV de `data/grist/`.
-- **Grist** (widgets et formules, pas de code versionné) : import
-  (`rattachements.csv` en _Update existing records_ sur `jeu` + `sous_theme`),
-  validation manuelle, règle métier (filtres sur distance, mots trouvés et
-  exclus), vues par domaine et sous-thème, compteurs, publication.
+- **Grist** (widgets et formules, pas de code versionné) : alimenté par
+  `make push-grist` (différence seule, voir [Automatisation](#automatisation)),
+  ou par import manuel des CSV (`rattachements.csv` en _Update existing
+  records_ sur `jeu` + `sous_theme`), validation manuelle, règle métier
+  (filtres sur distance, mots trouvés et exclus), vues par domaine et
+  sous-thème, compteurs, publication.
 - **Ontologie** : modifiée dans le CSV, par PR (voir plus bas).
 
 ## Installation
@@ -106,16 +108,19 @@ make test
 ## Utilisation
 
 ```bash
-make update      # tout, rejouable (cron)
+make update      # tout jusqu'au push Grist, journalisé, rejouable (cron)
 ```
 
 | Étape                 | Rôle                                                                                     |
 | --------------------- | ---------------------------------------------------------------------------------------- |
-| `make fetch`          | télécharge les derniers exports data.gouv.fr dans `data/catalog/`                        |
+| `make fetch`          | télécharge les derniers exports data.gouv.fr dans `data/catalog/` (garde-fou)            |
 | `make embed`          | synchronise ontologie, jeux, métadonnées ; embeddings manquants                          |
 | `make embed-ontology` | idem pour la seule ontologie (sans GPU, catalogue non relu)                              |
 | `make attach`         | rattachements par mots-clés (baseline), par règles et par embeddings (`k` plus proches)  |
 | `make enrich`         | catégorie juridique des producteurs (SIREN pas encore en cache)                          |
+| `make push-grist`     | pousse la différence vers le document Grist (garde-fou)                                  |
+| `make push-grist-dry` | affiche ce que pousserait `push-grist`, sans rien écrire                                 |
+| `make grist-init`     | crée dans Grist les tables et colonnes possédées par le code qui manquent                |
 | `make export`         | tables pour Grist dans `data/grist/` : rattachements toutes méthodes, et une par méthode |
 | `make short-export`   | idem, allégé pour l'import manuel dans Grist                                             |
 
@@ -131,6 +136,103 @@ make fetch && make embed && make dump-db
 scp root@<serveur>:~/catalogue-datagouv-mobi/catalogue_mobi.dump .
 make restore-db && make attach && make enrich && make export
 ```
+
+## Automatisation
+
+Cible : une petite VM (8 Go, sans GPU) lance `make update` chaque jour. Le
+client ne voit que Grist : il y traite la file des rattachements à valider et y
+voit le journal des runs. Le delta quotidien (quelques centaines de jeux
+modifiés) s'embedde sur CPU ; seul le premier calcul complet demande un GPU
+(voir plus haut, puis `make restore-db` sur la VM).
+
+### Mise en place
+
+1. Renseigner `GRIST_SERVER`, `GRIST_DOC_ID`, `GRIST_API_KEY` dans `.env` et,
+   si besoin, `GRIST_VALIDATION_COLUMN` (colonne de validation de la table
+   Rattachements). Ids des tables Grist : `GRIST_TABLE_*` dans `constants.py`.
+2. `make grist-init` : liste puis crée les colonnes possédées par le code qui
+   manquent (`empreinte`, `empreinte_import`, `apparu_le`, `obsolete_le`) et
+   la table `Imports`. Ne supprime ni ne renomme rien : **relire la liste**,
+   une colonne renommée dans Grist y apparaîtrait comme manquante.
+3. `make push-grist-dry`, puis une première fois
+   `uv run python -m catalogue_mobi.main push-grist --initial` : sur un
+   document rempli avant le suivi, les lignes ajoutées ce jour-là n'ont pas de
+   date d'apparition et n'entrent pas dans la file. Toutes les lignes sont
+   mises à jour une fois (pas encore d'`empreinte_import`).
+4. Cron, après la publication des exports data.gouv.fr (vers 6 h) :
+
+   ```cron
+   30 7 * * * cd ~/catalogue-datagouv-mobi && flock -n /tmp/catalogue_mobi.lock make update >> update.log 2>&1
+   ```
+
+### Ce que fait le push
+
+- **Différence seule** : l'état du document est relu à chaque run (endpoint
+  `/sql` : clés, `empreinte_import`, validation, `obsolete_le`), puis seuls les
+  ajouts, mises à jour, lignes obsolètes et suppressions sont envoyés. Deux
+  runs de suite : le second n'écrit rien. Rien n'est gardé en local, une
+  modification à la main dans Grist ne fait pas dériver le push.
+- **Colonnes** : le code n'écrit que les colonnes des vues poussées
+  (`grist_organisations`, `grist_jeux_court`, `grist_couples_court`,
+  l'ontologie) et les quatre ci-dessus. Validations et formules ne sont jamais
+  écrites. Une colonne attendue absente ou devenue formule bloque le push.
+- **Références** : une colonne Référence de Grist (`jeu`, `sous_theme`,
+  `organisation`) reçoit le numéro de ligne visé, une colonne texte l'id.
+- **Rattachement disparu des calculs** : supprimé s'il n'a jamais été validé ;
+  validé (accepté ou rejeté), gardé avec `obsolete_le`, effacé s'il revient. Un
+  jeu, une organisation ou un sous-thème disparu est supprimé, sauf s'il est
+  encore référencé par une ligne gardée.
+- **`empreinte`** : déclencheurs du rattachement, lisibles (`mots_cles +
+  regles + exclus : irve; recharge`, `embeddings`…), sans la distance.
+  `empreinte_import` : empreinte de tout ce que le code écrit, pour savoir si
+  la ligne est à jour.
+
+### Garde-fous et journal
+
+- `fetch` télécharge dans `data/catalog/nouveau/` et refuse un export des jeux
+  qui compte moins de 95 % (`FETCH_MIN_RATIO`) des lignes du dernier export
+  accepté : les anciens fichiers restent.
+- `push-grist` refuse d'appliquer un plan qui retire (obsolètes + suppressions)
+  plus de max(500, 2 % des lignes) d'une table (`GRIST_MAX_REMOVALS`,
+  `GRIST_MAX_REMOVAL_RATIO`) : le plan, avec les sous-thèmes touchés, est dans
+  le journal.
+- Changement massif légitime (modification d'ontologie, faite à la main) :
+  relire le plan (`make push-grist-dry`), puis `make push-grist FORCE=1` ou
+  `make update FORCE=1`.
+- Chaque `update` ajoute une ligne à `imports` (base) et à `Imports` (Grist) :
+  `statut` (ok, forcé, bloqué, erreur), `etape_en_echec`, `message`, compteurs.
+
+### Côté Grist (à faire une fois dans le document)
+
+Noms à adapter : `$validation` (colonne de validation), `$regle_metier`
+(formule de la règle métier, vraie si le rattachement la passe).
+
+- `empreinte_validee` : colonne de données à formule d'initialisation
+  (_trigger formula_), recalculée quand `validation` change :
+
+  ```python
+  f"{$empreinte}|{bool($regle_metier)}"
+  ```
+
+- `a_valider` : formule qui ne lit que sa ligne (pas de lookup, légère en
+  mémoire). Nouveau et jamais validé, ou validé mais dont les déclencheurs ou
+  la règle métier ont changé depuis :
+
+  ```python
+  if $obsolete_le:
+    return False
+  if not $validation:
+    return bool($apparu_le) and bool($regle_metier)
+  return bool($empreinte_validee) and $empreinte_validee != f"{$empreinte}|{bool($regle_metier)}"
+  ```
+
+  Les validations antérieures au suivi n'ont pas d'`empreinte_validee` : elles
+  ne reviennent pas dans la file.
+
+- Vue « à revoir » : rattachements validés avec `obsolete_le` non vide.
+- Table `Imports` : mise en forme conditionnelle en rouge si le dernier
+  `importe_le` date de plus de 2 jours (VM arrêtée, cron cassé, Grist
+  injoignable : aucune ligne n'est alors écrite).
 
 ## Modifier l'ontologie
 

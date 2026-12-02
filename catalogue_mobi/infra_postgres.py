@@ -13,6 +13,7 @@ from psycopg2.extras import execute_values
 from catalogue_mobi.constants import (
     DATASET_TABLE,
     EMBEDDING_DIM,
+    IMPORT_COLUMNS,
     KEYWORD_TABLE,
     LEGAL_CATEGORY_TABLE,
     MATCH_TABLE,
@@ -115,6 +116,23 @@ CREATE TABLE IF NOT EXISTS dataset_rule (
     contexte TEXT,
     exclus TEXT,
     PRIMARY KEY (dataset_id, ontology_id)
+);
+
+-- Journal des runs de `update` (copié dans la table Imports de Grist).
+-- `nb_jeux_export` : lignes du dernier export accepté, base du garde-fou de
+-- `fetch`. Hors de `reset-db` : c'est l'historique.
+CREATE TABLE IF NOT EXISTS imports (
+    id SERIAL PRIMARY KEY,
+    importe_le TIMESTAMPTZ NOT NULL DEFAULT now(),
+    statut TEXT NOT NULL,
+    etape_en_echec TEXT,
+    message TEXT,
+    nb_jeux_export INTEGER,
+    nb_jeux INTEGER,
+    nb_nouveaux INTEGER,
+    nb_modifies INTEGER,
+    nb_obsoletes INTEGER,
+    nb_supprimes INTEGER
 );
 """
 
@@ -720,3 +738,59 @@ def export_view(conn, view: str, dest: Path) -> int:
             f,
         )
         return cur.rowcount
+
+
+def _text(value) -> str | None:
+    """Valeur telle qu'écrite dans un CSV d'export."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def view_rows(conn, view: str) -> tuple[list[str], list[dict]]:
+    """Colonnes et lignes d'une vue, valeurs en texte (ou None)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            sql.SQL("SELECT * FROM {} ORDER BY 1;").format(sql.Identifier(view))
+        )
+        columns = [d.name for d in cur.description]
+        rows = [{c: _text(v) for c, v in zip(columns, row)} for row in cur]
+    return columns, rows
+
+
+# --- Journal des runs -------------------------------------------------------
+
+
+def last_export_count(conn) -> int | None:
+    """Lignes du dernier export des jeux accepté par `fetch`."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT nb_jeux_export FROM imports WHERE nb_jeux_export IS NOT NULL "
+            "ORDER BY id DESC LIMIT 1;"
+        )
+        row = cur.fetchone()
+    return row[0] if row else None
+
+
+def save_import(conn, record: dict) -> dict:
+    """Enregistre un run ; retourne la ligne complète (avec `importe_le`)."""
+    conn.rollback()  # transaction éventuellement interrompue par l'erreur du run
+    fields = [f for f in IMPORT_FIELDS if f in record]
+    with conn.cursor() as cur:
+        cur.execute(
+            sql.SQL("INSERT INTO imports ({}) VALUES ({}) RETURNING {};").format(
+                sql.SQL(", ").join(map(sql.Identifier, fields)),
+                sql.SQL(", ").join([sql.Placeholder()] * len(fields)),
+                sql.SQL(", ").join(map(sql.Identifier, ["importe_le", *IMPORT_FIELDS])),
+            ),
+            [record[f] for f in fields],
+        )
+        row = cur.fetchone()
+    conn.commit()
+    return dict(zip(["importe_le", *IMPORT_FIELDS], row))
+
+
+# colonnes du journal écrites par le code (`importe_le` : défaut en base)
+IMPORT_FIELDS = [c for c in IMPORT_COLUMNS if c != "importe_le"]

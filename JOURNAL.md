@@ -223,3 +223,27 @@ a un meilleur rang embeddings pour ce jeu, indépendante du seuil).
 
 À noter la colonne `autres_rattachements` est également très lourde en calculs,
 on l'a passée en trigger formula, à voir dans le temps si ça tient.
+
+### Automatisation jusqu'à Grist
+
+Objectif : `make update` en cron sur une petite VM sans GPU (8 Go), le client ne
+suivant que Grist. Sur l'export du 17/11, ~450 jeux ont une `last_modified` de
+moins de 24 h (borne haute du delta à réembedder) : tenable sur CPU.
+
+- **Push par différence** (`make push-grist`) : l'état du document est relu à
+  chaque run plutôt que gardé en local, qui dériverait au premier changement
+  fait à la main ou au premier push interrompu.
+- **Rattachement disparu** : supprimé s'il n'a jamais été validé, sinon gardé
+  avec `obsolete_le`. Sans cette règle, la table enfle jusqu'au `MemoryError`
+  ou une validation porte sur un couple que le code ne produit plus.
+- **File à valider** : formule Grist `a_valider` sur la seule ligne. Nouvelle
+  (`apparu_le`) et jamais validée, ou validée mais dont `empreinte` (mots-clés,
+  règles, exclusions, contre-exemple) ou la règle métier ont changé. Une simple
+  variation de distance ne remet rien dans la file.
+- **Garde-fous** : export des jeux à moins de 95 % du dernier accepté (un export
+  tronqué supprimerait des dizaines de milliers de jeux, à réembedder sur CPU) ;
+  plus de max(500, 2 %) lignes retirées d'une table. `FORCE=1` pour un
+  changement massif voulu (ontologie, modifiée à la main).
+- **Journal** : table `imports` en base (référence du garde-fou de `fetch`) et
+  `Imports` dans Grist, seule interface partagée avec le client. Une absence de
+  run se voit à l'ancienneté du dernier `importe_le`.

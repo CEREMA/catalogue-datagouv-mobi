@@ -3,10 +3,13 @@ l'ontologie (mots-clés baseline, règles, embeddings) -> enrichissement des
 producteurs -> tables pour Grist.
 
 Chaque étape est une sous-commande, rejouable et idempotente ; `update`
-les enchaîne toutes (usage cron).
+les enchaîne toutes jusqu'au push vers Grist (usage cron) et journalise le
+run (table `imports`, en base et dans Grist).
 """
 
 import argparse
+import os
+from datetime import date, datetime, time, timezone
 
 import polars as pl
 from dotenv import load_dotenv
@@ -20,9 +23,22 @@ from catalogue_mobi.constants import (
     DEFAULT_MODEL,
     GRIST_DIR,
     GRIST_EXPORTS,
+    GRIST_MAX_REMOVAL_RATIO,
+    GRIST_MAX_REMOVALS,
+    GRIST_PUSH_VIEWS,
+    GRIST_TABLE_IMPORTS,
+    GRIST_TABLE_JEUX,
+    GRIST_TABLE_ONTOLOGIE,
+    GRIST_TABLE_ORGANISATIONS,
+    GRIST_TABLE_RATTACHEMENTS,
+    GRIST_VALIDATION_COLUMN,
+    IMPORT_COLUMNS,
     ONTOLOGY_TABLE,
 )
+from catalogue_mobi.grist_sync import Desired, TableSpec, grist_init, push
+from catalogue_mobi.guards import GuardError
 from catalogue_mobi.infra_catalog import fetch_catalog
+from catalogue_mobi.infra_grist import GristApi
 from catalogue_mobi.infra_csv import (
     read_datasets,
     read_ontology,
@@ -36,10 +52,12 @@ from catalogue_mobi.infra_postgres import (
     dataset_texts,
     export_view,
     init_db,
+    last_export_count,
     legal_categories,
     missing_legal_category_labels,
     missing_sirens,
     save_classifications,
+    save_import,
     save_keyword_matches,
     save_rule_matches,
     save_legal_category_labels,
@@ -48,6 +66,7 @@ from catalogue_mobi.infra_postgres import (
     update_organization_metadata,
     update_organizations,
     update_resource_stats,
+    view_rows,
 )
 from catalogue_mobi.infra_sirene import lookup_legal_categories, lookup_sirens
 from catalogue_mobi.mots_cles import KeywordIndex, RuleIndex
@@ -63,8 +82,8 @@ from catalogue_mobi.pipeline import (
 from catalogue_mobi.producteurs import classification
 
 
-def fetch(args):
-    fetch_catalog()
+def fetch(args, conn):
+    return fetch_catalog(previous_count=last_export_count(conn), force=args.force)
 
 
 def embed(args, conn):
@@ -153,12 +172,18 @@ SHORT_VIEWS = {
 }
 
 
+def ontology_table() -> pl.DataFrame:
+    """Ontologie source précédée de son id, telle qu'exportée vers Grist."""
+    ontology = pl.DataFrame(read_ontology())
+    return ontology.select(
+        pl.Series("id_sous_theme", [ontology_id(r) for r in ontology.to_dicts()]),
+        pl.all(),
+    )
+
+
 def export(args, conn):
     GRIST_DIR.mkdir(parents=True, exist_ok=True)
-    ontology = pl.DataFrame(read_ontology())
-    ontology = ontology.select(
-        pl.Series("id_sous_theme", [ontology_id(r) for r in ontology.to_dicts()]), pl.all()
-    )
+    ontology = ontology_table()
     ontology.write_csv(GRIST_DIR / "ontologie.csv")
     print(f"ontologie.csv : {ontology.height} lignes")
     for view, filename in GRIST_EXPORTS.items():
@@ -168,12 +193,129 @@ def export(args, conn):
         print(f"{filename} : {count} lignes")
 
 
+# Tables Grist alimentées par le code, parents d'abord
+GRIST_SPECS = [
+    TableSpec(GRIST_TABLE_ORGANISATIONS, key=("id_organisation",)),
+    TableSpec(
+        GRIST_TABLE_JEUX,
+        key=("id_jeu",),
+        refs={"organisation": GRIST_TABLE_ORGANISATIONS},
+    ),
+    TableSpec(GRIST_TABLE_ONTOLOGIE, key=("id_sous_theme",)),
+    TableSpec(
+        GRIST_TABLE_RATTACHEMENTS,
+        key=("jeu", "sous_theme"),
+        refs={"jeu": GRIST_TABLE_JEUX, "sous_theme": GRIST_TABLE_ONTOLOGIE},
+        suivi=True,
+    ),
+]
+
+
+def grist_desired(conn) -> dict[str, Desired]:
+    desired = {}
+    for table, view in GRIST_PUSH_VIEWS.items():
+        columns, rows = view_rows(conn, view)
+        desired[table] = Desired(columns, rows)
+    ontology = ontology_table()
+    desired[GRIST_TABLE_ONTOLOGIE] = Desired(ontology.columns, ontology.to_dicts())
+    return desired
+
+
+def validation_column() -> str:
+    return os.getenv("GRIST_VALIDATION_COLUMN") or GRIST_VALIDATION_COLUMN
+
+
+def epoch(day: date) -> int:
+    """Date au format de Grist : secondes epoch à minuit UTC."""
+    return int(datetime.combine(day, time(), tzinfo=timezone.utc).timestamp())
+
+
+def push_grist(args, conn) -> dict:
+    """Pousse la différence vers Grist ; retourne les compteurs du journal."""
+    desired = grist_desired(conn)
+    plans = push(
+        GristApi.from_env(),
+        GRIST_SPECS,
+        desired,
+        validation_column(),
+        today=epoch(date.today()),
+        max_removals=GRIST_MAX_REMOVALS,
+        max_ratio=GRIST_MAX_REMOVAL_RATIO,
+        initial=getattr(args, "initial", False),
+        force=args.force,
+        dry_run=getattr(args, "dry_run", False),
+    )
+    couples = plans[GRIST_TABLE_RATTACHEMENTS]
+    return {
+        "nb_jeux": len(desired[GRIST_TABLE_JEUX].rows),
+        "nb_nouveaux": len(couples.adds),
+        "nb_modifies": len(couples.updates),
+        "nb_obsoletes": len(couples.obsoletes),
+        "nb_supprimes": len(couples.deletes),
+    }
+
+
+def init_grist(args, conn):
+    view_columns = {table: d.columns for table, d in grist_desired(conn).items()}
+    created = grist_init(
+        GristApi.from_env(),
+        GRIST_SPECS,
+        view_columns,
+        {GRIST_TABLE_IMPORTS: IMPORT_COLUMNS},
+        dry_run=args.dry_run,
+    )
+    verb = "À créer" if args.dry_run else "Créé"
+    for item in created or ["rien, le document a déjà toutes les colonnes"]:
+        print(f"{verb} : {item}")
+
+
+UPDATE_STEPS = [
+    ("fetch", fetch),
+    ("embed", embed),
+    ("attach", attach),
+    ("enrich", enrich),
+    ("push-grist", push_grist),
+]
+
+
 def update(args, conn):
-    fetch(args)
-    embed(args, conn)
-    attach(args, conn)
-    enrich(args, conn)
-    export(args, conn)
+    """Toutes les étapes, journalisées : ok, forcé, bloqué (garde-fou) ou
+    erreur, avec l'étape en échec."""
+    record = {}
+    step = None
+    try:
+        for step, func in UPDATE_STEPS:
+            result = func(args, conn)
+            if step == "fetch":
+                record["nb_jeux_export"] = result
+            elif step == "push-grist":
+                record.update(result)
+        record["statut"] = "forcé" if args.force else "ok"
+    except GuardError as erreur:
+        record.update(statut="bloqué", etape_en_echec=step, message=str(erreur))
+        raise
+    except BaseException as erreur:
+        record.update(
+            statut="erreur",
+            etape_en_echec=step,
+            message=f"{type(erreur).__name__}: {erreur}",
+        )
+        raise
+    finally:
+        journal(conn, record)
+
+
+def journal(conn, record: dict) -> None:
+    """Enregistre le run en base, puis dans la table Imports de Grist (si
+    Grist est joignable : son absence de ligne se voit alors dans Grist)."""
+    row = save_import(conn, record)
+    print(f"Run {row['statut']} enregistré dans le journal")
+    try:
+        fields = {k: v for k, v in row.items() if k in IMPORT_COLUMNS}
+        fields["importe_le"] = int(row["importe_le"].timestamp())
+        GristApi.from_env().add_records(GRIST_TABLE_IMPORTS, [fields])
+    except Exception as erreur:  # le journal ne doit pas masquer l'erreur du run
+        print(f"Journal non écrit dans Grist : {erreur}")
 
 
 def reset_db(args, conn):
@@ -228,7 +370,14 @@ def parse_args():
             "--k", type=int, default=DEFAULT_K, help="Sous-thèmes retenus par jeu"
         )
 
-    command("fetch", fetch, "Télécharge les exports data.gouv.fr", needs_db=False)
+    def force_option(sub):
+        sub.add_argument(
+            "--force",
+            action="store_true",
+            help="Passe outre les garde-fous (export tronqué, lignes retirées en masse)",
+        )
+
+    force_option(command("fetch", fetch, "Télécharge les exports data.gouv.fr"))
     embed_options(command("embed", embed, "Charge le catalogue et calcule les embeddings"))
     attach_options(
         command("attach", attach, "Rattache les jeux à l'ontologie (mots-clés, règles, embeddings)")
@@ -240,10 +389,27 @@ def parse_args():
         help="Version allégée pour l'import manuel : jeux.csv sans url, description à "
         "50 caractères ; rattachements embeddings filtrés",
     )
+    sub = command(
+        "push-grist", push_grist, "Pousse la différence vers le document Grist"
+    )
+    force_option(sub)
+    sub.add_argument(
+        "--dry-run", action="store_true", help="Affiche le plan sans rien écrire"
+    )
+    sub.add_argument(
+        "--initial",
+        action="store_true",
+        help="Document rempli avant le suivi : lignes ajoutées sans date d'apparition "
+        "(hors de la file à valider)",
+    )
+    command(
+        "grist-init", init_grist, "Crée les tables et colonnes Grist manquantes"
+    ).add_argument("--dry-run", action="store_true", help="Liste sans rien créer")
     command("reset-db", reset_db, "Supprime et recrée les tables")
-    sub = command("update", update, "Enchaîne toutes les étapes (cron)")
+    sub = command("update", update, "Enchaîne toutes les étapes jusqu'à Grist (cron)")
     embed_options(sub)
     attach_options(sub)
+    force_option(sub)
     return parser.parse_args()
 
 

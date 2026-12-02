@@ -1,4 +1,6 @@
 RUN = uv run python -m catalogue_mobi.main
+# `make update FORCE=1` : passe outre les garde-fous, une fois
+FORCE_FLAG = $(if $(FORCE),--force,)
 DUMP = catalogue_mobi.dump
 CONTAINER = catalogue_mobi_postgres
 
@@ -32,7 +34,7 @@ restore-db: ## Recharge $(DUMP) dans la base (écrase les données)
 	docker exec $(CONTAINER) sh -c 'PGPASSWORD="$$POSTGRES_PASSWORD" pg_restore -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" --clean --if-exists /tmp/$(DUMP)'
 
 fetch: ## Télécharge les derniers exports du catalogue data.gouv.fr
-	$(RUN) fetch
+	$(RUN) fetch $(FORCE_FLAG)
 
 embed: ## Charge le catalogue, calcule les embeddings manquants (reprise possible)
 	$(RUN) embed
@@ -52,8 +54,19 @@ export: ## Écrit les tables à importer dans Grist (data/grist/)
 short-export: ## Idem, allégé pour l'import manuel dans Grist (taille, mémoire)
 	$(RUN) export --short
 
-update: ## Chaîne complète : fetch, embed, attach, enrich, export (cron)
-	$(RUN) update
+grist-init: ## Crée les tables et colonnes Grist possédées par le code qui manquent
+	$(RUN) grist-init --dry-run
+	@printf "Créer ces tables et colonnes ? [o/N] " && read r && [ "$$r" = o ]
+	$(RUN) grist-init
+
+push-grist: ## Pousse la différence vers Grist (FORCE=1 : sans garde-fou)
+	$(RUN) push-grist $(FORCE_FLAG)
+
+push-grist-dry: ## Affiche ce que pousserait push-grist, sans rien écrire
+	$(RUN) push-grist --dry-run
+
+update: ## Chaîne complète jusqu'à Grist, journalisée (cron ; FORCE=1 : sans garde-fou)
+	$(RUN) update $(FORCE_FLAG)
 
 reset-db: ## Supprime les tables (puis relancer `make update`)
 	$(RUN) reset-db
