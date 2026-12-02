@@ -63,6 +63,21 @@ class FakeGrist:
         self.data[table]["rows"][row_id].update(fields)
 
 
+class FakePushStore:
+    def __init__(self):
+        self.tables: dict[str, dict] = {}
+
+    def load(self, table):
+        return dict(self.tables.get(table, {}))
+
+    def save(self, table, digests):
+        self.tables.setdefault(table, {}).update(digests)
+
+    def forget(self, table, keys):
+        for key in keys:
+            self.tables.get(table, {}).pop(key, None)
+
+
 class FakeEmbedder:
     """Encode un texte en [longueur du texte] et mémorise les lots reçus."""
 

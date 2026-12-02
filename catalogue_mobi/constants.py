@@ -120,7 +120,7 @@ GRIST_PUSH_VIEWS = {
     GRIST_TABLE_RATTACHEMENTS: "grist_couples_court",
 }
 # Colonne Grist remplie par le client : non vide = rattachement validé
-GRIST_VALIDATION_COLUMN = "validation"
+GRIST_VALIDATION_COLUMN = "validation_manuelle"
 GRIST_BATCH_SIZE = 500  # lignes par requête d'écriture
 GRIST_SQL_PAGE_SIZE = 5000  # lignes par requête de lecture
 # Garde-fou du push : refusé si une table perd (obsolètes + suppressions) plus de max(GRIST_MAX_REMOVALS, GRIST_MAX_REMOVAL_RATIO x ses lignes)

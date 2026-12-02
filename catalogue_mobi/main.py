@@ -46,6 +46,7 @@ from catalogue_mobi.infra_csv import (
 )
 from catalogue_mobi.infra_postgres import (
     PostgresDatasetMatcher,
+    PostgresPushStore,
     PostgresDocumentStore,
     connect,
     dataset_texts,
@@ -228,8 +229,10 @@ def epoch(day: date) -> int:
 def push_grist(args, conn) -> dict:
     """Pousse la différence vers Grist ; retourne les compteurs du journal."""
     desired = grist_desired(conn)
+    client = GristApi.from_env()
     plans = push(
-        GristApi.from_env(),
+        client,
+        PostgresPushStore(conn, client.doc_id),
         GRIST_SPECS,
         desired,
         GRIST_VALIDATION_COLUMN,

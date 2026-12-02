@@ -7,12 +7,11 @@ from catalogue_mobi.grist_sync import (
     GristColumn,
     SchemaError,
     TableSpec,
-    empreinte,
     push,
     required_columns,
 )
 from catalogue_mobi.guards import GuardError, check_export_count
-from tests.fakes import FakeGrist
+from tests.fakes import FakeGrist, FakePushStore
 
 TODAY = 1_764_633_600  # 2025-12-02, minuit UTC
 SPECS = [
@@ -66,8 +65,10 @@ def desired(couples, jeux=("j1", "j2")):
 
 
 def make_grist(text_keys=False):
-    """Document dont les colonnes ont été créées à la main (docs/grist.md)."""
+    """Document dont les colonnes ont été créées à la main (docs/grist.md),
+    avec ses empreintes en base (`grist.store`)."""
     grist = FakeGrist()
+    grist.store = FakePushStore()
     for spec in SPECS:
         names = required_columns(spec, desired([])[spec.id].columns)
         grist.add_table(
@@ -88,7 +89,7 @@ def make_grist(text_keys=False):
 def run(grist, data, **options):
     options.setdefault("max_removals", 100)
     options.setdefault("max_ratio", 0.5)
-    return push(grist, SPECS, data, "validation", today=TODAY, **options)
+    return push(grist, grist.store, SPECS, data, "validation", today=TODAY, **options)
 
 
 def couples_in(grist):
@@ -104,25 +105,6 @@ def couples_in(grist):
 BASE = [couple("j1", "t/a"), couple("j1", "t/b"), couple("j2", "t/a")]
 
 
-@pytest.mark.parametrize(
-    "fields, expected",
-    [
-        ({}, "embeddings"),
-        ({"mots_cles": "parking"}, "mots_cles"),
-        (
-            {"regles_termes": "places", "regles_exclus": "irve; recharge"},
-            "regles + exclus : irve; recharge",
-        ),
-        (
-            {"mots_cles": "x", "contre_exemple_mieux_classe": "true"},
-            "mots_cles + contre_exemple",
-        ),
-    ],
-)
-def test_empreinte(fields, expected):
-    assert empreinte(couple("j", "t", **fields)) == expected
-
-
 def test_first_push_adds_rows_with_resolved_references():
     grist = make_grist()
 
@@ -134,7 +116,6 @@ def test_first_push_adds_rows_with_resolved_references():
     couples = couples_in(grist)
     assert set(couples) == {("j1", "t/a"), ("j1", "t/b"), ("j2", "t/a")}
     assert all(r["apparu_le"] == TODAY for r in couples.values())
-    assert couples[("j1", "t/a")]["empreinte"] == "embeddings"
 
 
 def test_second_push_writes_nothing():
@@ -248,17 +229,31 @@ def test_text_keys_without_reference_columns():
     assert grist.writes == [("delete", "Rattachements", 1)]
 
 
-def test_existing_rows_without_empreinte_import_are_updated_once():
+def test_lost_digests_rows_are_updated_once():
     grist = make_grist()
     run(grist, desired(BASE))
-    for row in grist.rows("Rattachements"):  # document importé avant le suivi
-        grist.set("Rattachements", row["id"], empreinte_import=None)
+    grist.store = FakePushStore()  # reset-db, ou document importé avant le suivi
     grist.writes.clear()
 
     run(grist, desired(BASE))
     run(grist, desired(BASE))
 
-    assert grist.writes == [("update", "Rattachements", 3)]
+    assert ("add", "Rattachements", 3) not in grist.writes
+    assert ("update", "Rattachements", 3) in grist.writes
+    assert len(grist.writes) == 4  # une mise à jour par table, une seule fois
+
+
+def test_row_deleted_in_grist_is_added_back():
+    grist = make_grist()
+    run(grist, desired(BASE))
+    first = grist.rows("Rattachements")[0]["id"]
+    grist.delete_records("Rattachements", [first])
+    grist.writes.clear()
+
+    run(grist, desired(BASE))
+
+    assert grist.writes == [("add", "Rattachements", 1)]
+    assert len(couples_in(grist)) == 3
 
 
 def test_duplicate_keys_are_left_untouched():

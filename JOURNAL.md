@@ -229,12 +229,13 @@ on l'a passée en trigger formula, à voir dans le temps si ça tient.
 Objectif : `make update` en cron sur une petite VM sans GPU.
 
 - **Push par différence** (`make push-grist`) : l'état du document est relu à
-  chaque run plutôt que gardé en local
+  chaque run plutôt que gardé en local ; empreintes des lignes écrites en base
+  (`grist_push`), pas dans Grist (mémoire du document)
 - **Rattachement disparu** : supprimé s'il n'a jamais été validé, sinon gardé
   avec `obsolete_le`
-- **Fichier à valider** : formule Grist `a_valider` sur la seule ligne. Nouvelle
-  (`apparu_le`) et jamais validée, ou validée mais dont `empreinte` (mots-clés,
-  règles, exclusions, contre-exemple) ou la règle métier ont changé
+- **File à valider** : formule Grist `a_valider` sur la seule ligne : nouvelle
+  (`apparu_le`), non validée, non obsolète, `score > 0`. Une validation est
+  définitive : pas de remise en file si les déclencheurs changent
 - **Garde-fous** : export des jeux à moins de 95 % du dernier accepté
 - **Journal** : table `imports` en base (référence du garde-fou de `fetch`) et
   `Imports` dans Grist. Une absence de run se voit à l'ancienneté du dernier

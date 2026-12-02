@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 import os
 from pathlib import Path
 from typing import Iterable
@@ -134,6 +135,17 @@ CREATE TABLE IF NOT EXISTS imports (
     nb_obsoletes INTEGER,
     nb_supprimes INTEGER
 );
+
+-- Empreinte de ce que le code a écrit dans chaque ligne Grist (clé en JSON) :
+-- seules les lignes modifiées sont renvoyées. Perdue (reset-db, restore-db),
+-- elle se reconstruit en renvoyant chaque ligne une fois.
+CREATE TABLE IF NOT EXISTS grist_push (
+    doc_id TEXT NOT NULL,
+    table_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    empreinte TEXT NOT NULL,
+    PRIMARY KEY (doc_id, table_id, key)
+);
 """
 
 # Tables à importer dans Grist (une vue par table, colonnes en français).
@@ -143,10 +155,11 @@ DROP VIEW IF EXISTS grist_organisations, grist_jeux_court, grist_jeux,
     grist_couples_court, grist_couples, grist_rattachements_court,
     grist_rattachements, grist_rattachements_mots_cles, grist_rattachements_regles;
 
+-- Pas d'url (formule Grist : "https://www.data.gouv.fr/organizations/" +
+-- $id_organisation), comme pour les jeux
 CREATE VIEW grist_organisations AS
 SELECT o.id AS id_organisation,
        o.name AS nom,
-       'https://www.data.gouv.fr/organizations/' || o.id AS url,
        o.badges,
        o.is_certified::text AS certifiee,
        o.is_public_service::text AS service_public,
@@ -758,6 +771,45 @@ def view_rows(conn, view: str) -> tuple[list[str], list[dict]]:
         columns = [d.name for d in cur.description]
         rows = [{c: _text(v) for c, v in zip(columns, row)} for row in cur]
     return columns, rows
+
+
+class PostgresPushStore:
+    """Implémentation de `PushStore` : table `grist_push`, pour un document."""
+
+    def __init__(self, conn, doc_id: str):
+        self._conn = conn
+        self._doc_id = doc_id
+
+    def load(self, table: str) -> dict[tuple, str]:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT key, empreinte FROM grist_push WHERE doc_id = %s AND table_id = %s;",
+                (self._doc_id, table),
+            )
+            return {tuple(json.loads(k)): e for k, e in cur}
+
+    def save(self, table: str, entries: dict[tuple, str]) -> None:
+        with self._conn.cursor() as cur:
+            execute_values(
+                cur,
+                "INSERT INTO grist_push (doc_id, table_id, key, empreinte) VALUES %s "
+                "ON CONFLICT (doc_id, table_id, key) DO UPDATE SET "
+                "empreinte = EXCLUDED.empreinte;",
+                [
+                    (self._doc_id, table, json.dumps(list(k), ensure_ascii=False), e)
+                    for k, e in entries.items()
+                ],
+            )
+        self._conn.commit()
+
+    def forget(self, table: str, keys: list[tuple]) -> None:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM grist_push WHERE doc_id = %s AND table_id = %s "
+                "AND key = ANY(%s);",
+                (self._doc_id, table, [json.dumps(list(k), ensure_ascii=False) for k in keys]),
+            )
+        self._conn.commit()
 
 
 # --- Journal des runs -------------------------------------------------------

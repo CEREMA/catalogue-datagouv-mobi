@@ -7,36 +7,26 @@ de validation : `GRIST_TABLE_*`, `GRIST_VALIDATION_COLUMN` dans `constants.py`.
 ## Colonnes du code
 
 Celles des vues poussées (`grist_organisations`, `grist_jeux_court`,
-`grist_couples_court`) et du CSV de l'ontologie, plus :
+`grist_couples_court`) et du CSV de l'ontologie (`url` de Jeux et Organisations
+: formules Grist, préfixe + id), plus :
 
-| Table          | Colonne            | Type     |
-| -------------- | ------------------ | -------- |
-| toutes         | `empreinte_import` | Text     |
-| Rattachements  | `empreinte`        | Text     |
-| Rattachements  | `apparu_le`        | **Date** |
-| Rattachements  | `obsolete_le`      | **Date** |
+| Table         | Colonne       | Type     |
+| ------------- | ------------- | -------- |
+| Rattachements | `apparu_le`   | **Date** |
+| Rattachements | `obsolete_le` | **Date** |
 
 Clés : `id_organisation`, `id_jeu`, `id_sous_theme`, `jeu` + `sous_theme`.
 `jeu`, `sous_theme`, `organisation` : Référence ou Text.
 
 ## Colonnes Grist (Rattachements)
 
-- `validation` : non vide = validé.
-- `empreinte_validee` : formule d'initialisation, sur changement de
-  `validation` :
-
-  ```python
-  f"{$empreinte}|{bool($regle_metier)}"
-  ```
-
+- `validation_manuelle` (`GRIST_VALIDATION_COLUMN`) : non vide = validé ; une
+  ligne validée n'est jamais supprimée (datée dans `obsolete_le` si elle
+  disparaît des calculs).
 - `a_valider` :
 
   ```python
-  if $obsolete_le:
-    return False
-  if not $validation:
-    return bool($apparu_le) and bool($regle_metier)
-  return bool($empreinte_validee) and $empreinte_validee != f"{$empreinte}|{bool($regle_metier)}"
+  not $validation_manuelle and not $obsolete_le and bool($apparu_le) and $score > 0
   ```
 
 ## Imports

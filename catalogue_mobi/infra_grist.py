@@ -31,6 +31,7 @@ def _batches(items: list, size: int = GRIST_BATCH_SIZE):
 
 class GristApi:
     def __init__(self, server: str, doc_id: str, api_key: str):
+        self.doc_id = doc_id
         self._base = f"{server.rstrip('/')}/api/docs/{doc_id}"
         self._api_key = api_key
 

@@ -153,7 +153,8 @@ CPU), jusqu'au push vers Grist.
    ```
 
 Le push n'envoie que la différence avec le document, relu à chaque run, et
-n'écrit que les colonnes du code. Rattachement disparu : supprimé s'il n'a
+n'écrit que les colonnes du code (empreintes des lignes écrites en base,
+`grist_push`). Rattachement disparu : supprimé s'il n'a
 jamais été validé, sinon daté dans `obsolete_le`.
 
 Garde-fous (`FORCE=1` pour passer outre) : export des jeux < 95 % du dernier

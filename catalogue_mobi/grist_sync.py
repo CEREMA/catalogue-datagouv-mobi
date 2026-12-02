@@ -1,14 +1,15 @@
 """Synchronisation des tables Grist par différence (logique pure, client
 Grist injecté).
 
-À chaque run, l'état réel du document est relu (clés, empreinte d'import,
-validations), comparé aux lignes calculées, et seule la différence est
-envoyée : ajouts, mises à jour, lignes obsolètes, suppressions.
+À chaque run, l'état réel du document est relu (clés, validations), comparé
+aux lignes calculées, et seule la différence est envoyée : ajouts, mises à
+jour, lignes obsolètes, suppressions. L'empreinte de ce que le code a écrit
+dans chaque ligne est gardée en base (`PushStore`), pas dans Grist (mémoire
+du document) : perdue, elle se reconstruit en renvoyant chaque ligne une fois.
 
 Partage des colonnes : le code n'écrit que les colonnes qu'il calcule
-(celles des vues, plus `empreinte_import` et, pour la table suivie,
-`empreinte`, `apparu_le`, `obsolete_le`). Validations et formules du client
-ne sont jamais écrites.
+(celles des vues et, pour la table suivie, `apparu_le`, `obsolete_le`).
+Validations et formules du client ne sont jamais écrites.
 
 Table suivie (rattachements) : un couple qui disparaît des calculs est
 supprimé s'il n'a jamais été validé ; validé, il est gardé et daté dans
@@ -24,8 +25,6 @@ from typing import Protocol
 
 from catalogue_mobi.guards import GuardError
 
-EMPREINTE_IMPORT = "empreinte_import"  # tout ce que le code écrit : ligne à jour ?
-EMPREINTE = "empreinte"  # déclencheurs du rattachement : à revalider ?
 APPARU_LE = "apparu_le"
 OBSOLETE_LE = "obsolete_le"
 
@@ -82,6 +81,7 @@ class TablePlan:
     updates: list[tuple[int, dict]] = field(default_factory=list)
     obsoletes: list[tuple[int, tuple]] = field(default_factory=list)
     deletes: list[tuple[int, tuple]] = field(default_factory=list)
+    digests: dict[tuple, str] = field(default_factory=dict)  # lignes écrites
 
     @property
     def removals(self) -> int:
@@ -106,53 +106,28 @@ class GristClient(Protocol):
     def delete_records(self, table: str, ids: list[int]) -> None: ...
 
 
+class PushStore(Protocol):
+    """Empreinte de ce que le code a écrit dans chaque ligne, par clé."""
+
+    def load(self, table: str) -> dict[tuple, str]: ...
+
+    def save(self, table: str, digests: dict[tuple, str]) -> None: ...
+
+    def forget(self, table: str, keys: list[tuple]) -> None: ...
+
+
 # --- Colonnes ---------------------------------------------------------------
-
-
-def empreinte(row: dict) -> str:
-    """Déclencheurs d'un rattachement, lisibles : ce qui, s'il change après
-    une validation, la remet en question. La distance n'y est pas : son
-    seuil est une règle métier de Grist."""
-    parts = []
-    if row.get("mots_cles"):
-        parts.append("mots_cles")
-    if row.get("regles_termes"):
-        parts.append("regles")
-    if row.get("regles_exclus"):
-        parts.append(f"exclus : {row['regles_exclus']}")
-    if row.get("contre_exemple_mieux_classe") == "true":
-        parts.append("contre_exemple")
-    return " + ".join(parts) or "embeddings"
-
-
-def code_columns(spec: TableSpec, view_columns: list[str]) -> list[str]:
-    """Colonnes écrites à chaque ajout ou mise à jour."""
-    extras = [EMPREINTE] if spec.suivi else []
-    return list(view_columns) + extras + [EMPREINTE_IMPORT]
 
 
 def required_columns(spec: TableSpec, view_columns: list[str]) -> list[str]:
     """Colonnes possédées par le code, qui doivent exister dans Grist."""
     extras = [APPARU_LE, OBSOLETE_LE] if spec.suivi else []
-    return code_columns(spec, view_columns) + extras
+    return list(view_columns) + extras
 
 
 def _digest(row: dict) -> str:
     payload = json.dumps(sorted(row.items()), ensure_ascii=False)
     return hashlib.sha1(payload.encode()).hexdigest()[:16]
-
-
-def prepare_rows(spec: TableSpec, rows: list[dict]) -> list[dict]:
-    """Ajoute aux lignes calculées `empreinte` (table suivie) et
-    `empreinte_import`."""
-    result = []
-    for row in rows:
-        row = dict(row)
-        if spec.suivi:
-            row[EMPREINTE] = empreinte(row)
-        row[EMPREINTE_IMPORT] = _digest(row)
-        result.append(row)
-    return result
 
 
 def check_schema(
@@ -207,7 +182,7 @@ def read_state(
     states = {}
     for spec in specs:
         cols = columns[spec.id]
-        wanted = list(dict.fromkeys([*spec.key, *spec.refs, EMPREINTE_IMPORT]))
+        wanted = list(dict.fromkeys([*spec.key, *spec.refs]))
         if spec.suivi:
             wanted += [OBSOLETE_LE, validation_column]
         rows = client.fetch_rows(spec.id, wanted)
@@ -229,8 +204,10 @@ def build_plan(
     state: TableState,
     validation_column: str,
     apparu_le: int | None,
+    pushed: dict[tuple, str],
 ) -> TablePlan:
-    """Différence entre les lignes calculées (préparées) et l'état Grist."""
+    """Différence entre les lignes calculées (préparées) et l'état Grist ;
+    `pushed` : empreintes de ce que le code a déjà écrit."""
     plan = TablePlan(spec.id, total=len(state.rows))
     current: dict[tuple, dict] = {}
     for row in sorted(state.rows, key=lambda r: r["id"]):
@@ -244,16 +221,19 @@ def build_plan(
     for row in desired_rows:
         key = tuple(row[c] for c in spec.key)
         desired_keys.add(key)
+        digest = _digest(row)
         old = current.get(key)
         if old is None:
             fields = dict(row)
             if spec.suivi:
                 fields[APPARU_LE] = apparu_le
             plan.adds.append(fields)
+            plan.digests[key] = digest
             continue
         fields = {}
-        if old.get(EMPREINTE_IMPORT) != row[EMPREINTE_IMPORT]:
+        if pushed.get(key) != digest:
             fields = dict(row)
+            plan.digests[key] = digest
         if spec.suivi and old.get(OBSOLETE_LE):
             fields[OBSOLETE_LE] = None  # revenu dans les calculs
         if fields:
@@ -363,6 +343,7 @@ def _resolve(
 
 def apply(
     client: GristClient,
+    store: PushStore,
     specs: list[TableSpec],
     plans: dict[str, TablePlan],
     states: dict[str, TableState],
@@ -395,9 +376,12 @@ def apply(
             client.update_records(
                 spec.id, [(i, {OBSOLETE_LE: today}) for i, _ in plan.obsoletes]
             )
+        store.save(spec.id, plan.digests)
     for spec in reversed(specs):  # enfants d'abord
-        if plans[spec.id].deletes:
-            client.delete_records(spec.id, [i for i, _ in plans[spec.id].deletes])
+        deletes = plans[spec.id].deletes
+        if deletes:
+            client.delete_records(spec.id, [i for i, _ in deletes])
+            store.forget(spec.id, [key for _, key in deletes])
 
     for name, count in unresolved.items():
         print(f"Attention : {count} références introuvables dans {name}")
@@ -405,6 +389,7 @@ def apply(
 
 def push(
     client: GristClient,
+    store: PushStore,
     specs: list[TableSpec],
     desired: dict[str, Desired],
     validation_column: str,
@@ -437,11 +422,16 @@ def push(
         )
 
     states = read_state(client, specs, columns, validation_column)
-    rows = {spec.id: prepare_rows(spec, desired[spec.id].rows) for spec in specs}
+    rows = {spec.id: desired[spec.id].rows for spec in specs}
     apparu_le = None if initial else today
     plans = {
         spec.id: build_plan(
-            spec, rows[spec.id], states[spec.id], validation_column, apparu_le
+            spec,
+            rows[spec.id],
+            states[spec.id],
+            validation_column,
+            apparu_le,
+            store.load(spec.id),
         )
         for spec in specs
     }
@@ -458,5 +448,5 @@ def push(
             + text
         )
     if not dry_run:
-        apply(client, specs, plans, states, today)
+        apply(client, store, specs, plans, states, today)
     return plans
