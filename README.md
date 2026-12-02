@@ -141,14 +141,16 @@ make restore-db && make attach && make enrich && make export
 `make update` en cron sur une VM sans GPU (le delta quotidien s'embedde sur
 CPU), jusqu'au push vers Grist.
 
-1. `.env` : `GRIST_SERVER`, `GRIST_DOC_ID`, `GRIST_API_KEY`.
+1. `make install-cpu` (torch sans CUDA) ; `.env` : `GRIST_SERVER`,
+   `GRIST_DOC_ID`, `GRIST_API_KEY`.
 2. Document Grist créé à la main : cf [docs/grist.md](docs/grist.md).
-3. `make push-grist-dry`, puis la première fois
-   `uv run python -m catalogue_mobi.main push-grist --initial` (lignes déjà
-   présentes hors de la file à valider).
-4. Cron :
+3. `make push-grist-dry`, puis la première fois `make push-grist INITIAL=1`
+   (lignes déjà présentes hors de la file à valider), avec `FORCE=1` si le
+   dry-run montre des retraits attendus (document importé avec d'autres filtres).
+4. Cron (`crontab -e` ; PATH : cron ne voit pas `~/.local/bin`, où est `uv`) :
 
    ```cron
+   PATH=/home/<utilisateur>/.local/bin:/usr/bin:/bin
    30 7 * * * cd ~/catalogue-datagouv-mobi && flock -n /tmp/catalogue_mobi.lock make update >> update.log 2>&1
    ```
 

@@ -9,8 +9,11 @@ CONTAINER = catalogue_mobi_postgres
 help: ## Liste les commandes
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-14s\033[0m %s\n", $$1, $$2}'
 
-install: ## Installe les dépendances, y compris sentence-transformers
-	uv sync --all-extras
+install: ## Installe les dépendances, y compris sentence-transformers (torch CUDA)
+	uv sync --extra embed --extra gpu
+
+install-cpu: ## Idem avec torch CPU, sans bibliothèques CUDA (VM sans GPU)
+	uv sync --extra embed --extra cpu
 
 lint: ## Vérifie le code
 	uv run flake8 --max-line-length 100 catalogue_mobi tests

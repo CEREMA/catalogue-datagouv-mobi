@@ -236,7 +236,8 @@ Objectif : `make update` en cron sur une petite VM sans GPU.
 - **File à valider** : formule Grist `a_valider` sur la seule ligne : nouvelle
   (`apparu_le`), non validée, non obsolète, `score > 0`. Une validation est
   définitive : pas de remise en file si les déclencheurs changent
-- **Garde-fous** : export des jeux à moins de 95 % du dernier accepté
+- **Garde-fous** : export des jeux à moins de 95 % du dernier accepté ; push
+  retirant plus de max(500, 2 %) lignes d'une table. `FORCE=1` passe outre
 - **Journal** : table `imports` en base (référence du garde-fou de `fetch`) et
   `Imports` dans Grist. Une absence de run se voit à l'ancienneté du dernier
   `importe_le`.

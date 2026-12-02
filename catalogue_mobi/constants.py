@@ -87,7 +87,8 @@ GRIST_EXPORTS = {
     "grist_rattachements": "rattachements_embeddings.csv",
 }
 GRIST_DESCRIPTION_MAX_CHARS = 1000
-# `export --short` : rattachements par embeddings gardés ; `attach` en calcule DEFAULT_K par jeu
+# Rattachements par embeddings gardés par `push-grist` et `export --short` ;
+# `attach` en calcule DEFAULT_K par jeu
 SHORT_MAX_RANK = 3
 SHORT_MAX_DISTANCE = 0.5
 
@@ -95,7 +96,8 @@ SHORT_MAX_DISTANCE = 0.5
 DEFAULT_MODEL = "BAAI/bge-m3"
 DEFAULT_MAX_SEQ_LENGTH = 1024
 
-# Instruction BGE pour le côté "requête courte" d'une recherche asymétrique requête courte / document long (recommandation BAAI, cf. README "Modèle").
+# Instruction BGE pour le côté "requête courte" d'une recherche asymétrique
+# requête courte / document long (recommandation BAAI, cf. README "Modèle").
 # Appliquée uniquement au texte de l'ontologie, jamais à celui des jeux.
 BGE_QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: "
 
@@ -104,7 +106,8 @@ DEFAULT_K = 5  # >= SHORT_MAX_RANK : seuil relevable sans recalcul
 DEFAULT_ENCODE_BATCH_SIZE = 32
 DEFAULT_DB_BATCH_SIZE = 1024
 
-# Garde-fou de `fetch` : export des jeux refusé s'il compte moins de ce ratio de lignes du dernier export
+# Garde-fou de `fetch` : export des jeux refusé s'il compte moins de ce ratio
+# de lignes du dernier export accepté
 FETCH_MIN_RATIO = 0.95
 
 # Push vers Grist (`push-grist`) : ids des tables dans le document Grist
@@ -124,7 +127,8 @@ GRIST_VALIDATION_COLUMN = "validation_manuelle"
 GRIST_BATCH_SIZE = 500  # lignes par requête d'écriture
 GRIST_SQL_PAGE_SIZE = 5000  # lignes par requête de lecture
 GRIST_PROGRESS_ROWS = 5000  # avancement affiché toutes les N lignes lues ou écrites
-# Garde-fou du push : refusé si une table perd (obsolètes + suppressions) plus de max(GRIST_MAX_REMOVALS, GRIST_MAX_REMOVAL_RATIO x ses lignes)
+# Garde-fou du push : refusé si une table perd (obsolètes + suppressions) plus
+# de max(GRIST_MAX_REMOVALS, GRIST_MAX_REMOVAL_RATIO x ses lignes)
 GRIST_MAX_REMOVALS = 500
 GRIST_MAX_REMOVAL_RATIO = 0.02
 # Journal des runs de `update` (table `imports` en base et Imports dans Grist)

@@ -92,3 +92,49 @@ def test_progress_prints_every_n_rows_and_at_end(capsys, monkeypatch):
         "Jeux : ajouts 2000/2500 lignes",
         "Jeux : ajouts 2500/2500 lignes",
     ]
+
+
+RESOURCES = [
+    _resource("export-dataset-20261117-055149.csv"),
+    _resource("export-organization-20261117-061335.csv"),
+    _resource("export-resource-20261117-060441.csv"),
+]
+
+
+def fake_downloads(monkeypatch, dataset_rows):
+    from catalogue_mobi import infra_catalog
+
+    def download(url, path):
+        rows = dataset_rows if "export-dataset" in url else 1
+        path.write_text("id\n" + "".join(f"{i}\n" for i in range(rows)))
+
+    monkeypatch.setattr(infra_catalog, "get_json", lambda url: {"resources": RESOURCES})
+    monkeypatch.setattr(infra_catalog, "download", download)
+
+
+def test_fetch_catalog_accepts_export_and_replaces_files(tmp_path, monkeypatch):
+    from catalogue_mobi.infra_catalog import fetch_catalog
+
+    fake_downloads(monkeypatch, dataset_rows=96)
+
+    assert fetch_catalog(tmp_path, previous_count=100) == 96
+    assert (tmp_path / "export-dataset.csv").read_text().count("\n") == 97
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_fetch_catalog_truncated_export_keeps_old_files_unless_forced(
+    tmp_path, monkeypatch, force
+):
+    from catalogue_mobi.guards import GuardError
+    from catalogue_mobi.infra_catalog import fetch_catalog
+
+    (tmp_path / "export-dataset.csv").write_text("ancien")
+    fake_downloads(monkeypatch, dataset_rows=94)
+
+    if force:
+        assert fetch_catalog(tmp_path, previous_count=100, force=True) == 94
+        assert (tmp_path / "export-dataset.csv").read_text() != "ancien"
+    else:
+        with pytest.raises(GuardError):
+            fetch_catalog(tmp_path, previous_count=100)
+        assert (tmp_path / "export-dataset.csv").read_text() == "ancien"
