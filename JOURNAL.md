@@ -272,3 +272,16 @@ distinguées par `categorie` (`dataset`, `api`, `reutilisation`). Noms inchangé
 - **Garde-fou** : chacun des trois exports comparé au dernier accepté
 - **Premier push** avec `INITIAL=1` : leurs rattachements n'entrent pas dans la
   file `a_valider`
+
+### Validation par jeu dans Grist
+
+Tentative de simplification du parcours utilisateur dans Grist. On veut pouvoir
+attribuer un jeu sur plusieurs sous-thèmes, et pouvoir écarter une fois pour
+toutes un jeu hors mobilité.
+
+- `Jeux` comporte maintenant les colonnes `sous_themes_valides`,
+  `sous_themes_invalides` et `hors_mobilite` initialisées depuis les « Vrai » /
+  « Faux » existants
+- `validation_manuelle` devient une formule lue sur le jeu
+- **`autres_rattachements`** : Reference List lue sur la fiche du jeu, sans
+  `lookupRecords` (mémoire)
