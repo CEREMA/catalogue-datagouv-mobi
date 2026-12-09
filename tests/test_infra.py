@@ -174,3 +174,24 @@ def test_fetch_catalog_truncated_export_keeps_old_files_unless_forced(
         # un export refusé : tous les anciens fichiers restent
         for name in ("export-dataset.csv", "export-dataservice.csv", "export-reuse.csv"):
             assert (tmp_path / name).read_text() == "ancien"
+
+
+def test_get_json_waits_retry_after_then_gives_up(monkeypatch):
+    import urllib.error
+    from email.message import Message
+
+    from catalogue_mobi import infra_http
+
+    def saturated(request, timeout):
+        headers = Message()
+        headers["Retry-After"] = "30"
+        raise urllib.error.HTTPError(request.full_url, 429, "Too Many", headers, None)
+
+    sleeps = []
+    monkeypatch.setattr(infra_http.urllib.request, "urlopen", saturated)
+    monkeypatch.setattr(infra_http.time, "sleep", sleeps.append)
+
+    with pytest.raises(infra_http.ApiUnavailable):
+        infra_http.get_json("https://api/search")
+    # au moins l'attente demandée, puis l'attente croissante habituelle
+    assert sleeps == [30, 30, 30, 30, 30, 32]

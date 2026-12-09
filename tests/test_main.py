@@ -81,3 +81,28 @@ def test_update_error_records_failed_step(monkeypatch):
     assert record["statut"] == "erreur"
     assert record["etape_en_echec"] == "embed"
     assert record["message"] == "RuntimeError: boum"
+
+
+def test_enrich_keeps_saved_batches_when_api_stays_saturated(monkeypatch, capsys):
+    from catalogue_mobi.infra_http import ApiUnavailable
+
+    sirens = [f"{i:09d}" for i in range(120)]
+    saved = []
+
+    def lookup(numeros):
+        if numeros[0] == sirens[100]:
+            raise ApiUnavailable("API injoignable")
+        return [{"siren": n} for n in numeros]
+
+    monkeypatch.setattr(main, "SIRENE_SAVE_EVERY", 50)
+    monkeypatch.setattr(main, "missing_sirens", lambda conn: sirens)
+    monkeypatch.setattr(main, "lookup_sirens", lookup)
+    monkeypatch.setattr(main, "save_sirens", lambda conn, rows: saved.extend(rows))
+    monkeypatch.setattr(main, "legal_categories", lambda conn: [])
+    monkeypatch.setattr(main, "save_classifications", lambda conn, rows: None)
+    monkeypatch.setattr(main, "missing_legal_category_labels", lambda conn: [])
+
+    main.enrich(Namespace(), conn=None)  # ne lève pas : le reste au prochain run
+
+    assert len(saved) == 100
+    assert "SIRENE incomplet" in capsys.readouterr().out

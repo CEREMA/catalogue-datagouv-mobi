@@ -27,10 +27,8 @@ def lookup_siren(numero: str) -> dict:
 
 def lookup_sirens(numeros: list[str]) -> list[dict]:
     resultats = []
-    for i, numero in enumerate(numeros, 1):
+    for numero in numeros:
         resultats.append(lookup_siren(numero))
-        if i % 50 == 0:
-            print(f"{i} / {len(numeros)} SIREN interrogés")
         time.sleep(SIRENE_DELAY)
     return resultats
 
