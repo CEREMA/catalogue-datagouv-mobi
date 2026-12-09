@@ -15,13 +15,17 @@ def test_latest_export_urls_takes_most_recent_of_each_export():
     resources = [
         _resource("export-dataset-20261116-055149.csv"),
         _resource("export-dataset-20261117-055149.csv"),
-        _resource("export-dataservice-20261117-061516.csv"),  # pas suivi
+        _resource("export-dataservice-20261117-061516.csv"),
+        _resource("export-reuse-20261117-061003.csv"),
+        _resource("export-discussion-20261117-060712.csv"),  # pas suivi
         _resource("export-organization-20261117-061335.csv"),
         _resource("export-resource-20261117-060441.csv"),
     ]
 
     assert latest_export_urls(resources) == {
         "export-dataset.csv": "https://static/export-dataset-20261117-055149.csv",
+        "export-dataservice.csv": "https://static/export-dataservice-20261117-061516.csv",
+        "export-reuse.csv": "https://static/export-reuse-20261117-061003.csv",
         "export-organization.csv": "https://static/export-organization-20261117-061335.csv",
         "export-resource.csv": "https://static/export-resource-20261117-060441.csv",
     }
@@ -96,16 +100,26 @@ def test_progress_prints_every_n_rows_and_at_end(capsys, monkeypatch):
 
 RESOURCES = [
     _resource("export-dataset-20261117-055149.csv"),
+    _resource("export-dataservice-20261117-061516.csv"),
+    _resource("export-reuse-20261117-061003.csv"),
     _resource("export-organization-20261117-061335.csv"),
     _resource("export-resource-20261117-060441.csv"),
 ]
+PREVIOUS = {"nb_jeux_export": 100, "nb_api_export": 20, "nb_reutilisations_export": 50}
 
 
-def fake_downloads(monkeypatch, dataset_rows):
+def fake_downloads(monkeypatch, dataset_rows=96, api_rows=20, reuse_rows=50):
     from catalogue_mobi import infra_catalog
 
     def download(url, path):
-        rows = dataset_rows if "export-dataset" in url else 1
+        rows = 1
+        for prefix, n in [
+            ("export-dataset-", dataset_rows),
+            ("export-dataservice-", api_rows),
+            ("export-reuse-", reuse_rows),
+        ]:
+            if prefix in url:
+                rows = n
         path.write_text("id\n" + "".join(f"{i}\n" for i in range(rows)))
 
     monkeypatch.setattr(infra_catalog, "get_json", lambda url: {"resources": RESOURCES})
@@ -115,26 +129,48 @@ def fake_downloads(monkeypatch, dataset_rows):
 def test_fetch_catalog_accepts_export_and_replaces_files(tmp_path, monkeypatch):
     from catalogue_mobi.infra_catalog import fetch_catalog
 
-    fake_downloads(monkeypatch, dataset_rows=96)
+    fake_downloads(monkeypatch)
 
-    assert fetch_catalog(tmp_path, previous_count=100) == 96
+    assert fetch_catalog(tmp_path, previous_counts=PREVIOUS) == {
+        "nb_jeux_export": 96,
+        "nb_api_export": 20,
+        "nb_reutilisations_export": 50,
+    }
     assert (tmp_path / "export-dataset.csv").read_text().count("\n") == 97
 
 
+def test_fetch_catalog_first_run_has_no_reference(tmp_path, monkeypatch):
+    from catalogue_mobi.infra_catalog import fetch_catalog
+
+    fake_downloads(monkeypatch, api_rows=1)
+
+    assert fetch_catalog(tmp_path, previous_counts={"nb_api_export": None})[
+        "nb_api_export"
+    ] == 1
+
+
 @pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize(
+    "truncated",
+    [{"dataset_rows": 94}, {"api_rows": 0}, {"reuse_rows": 47}],
+    ids=["jeux", "api", "reutilisations"],
+)
 def test_fetch_catalog_truncated_export_keeps_old_files_unless_forced(
-    tmp_path, monkeypatch, force
+    tmp_path, monkeypatch, force, truncated
 ):
     from catalogue_mobi.guards import GuardError
     from catalogue_mobi.infra_catalog import fetch_catalog
 
-    (tmp_path / "export-dataset.csv").write_text("ancien")
-    fake_downloads(monkeypatch, dataset_rows=94)
+    for name in ("export-dataset.csv", "export-dataservice.csv", "export-reuse.csv"):
+        (tmp_path / name).write_text("ancien")
+    fake_downloads(monkeypatch, **truncated)
 
     if force:
-        assert fetch_catalog(tmp_path, previous_count=100, force=True) == 94
+        fetch_catalog(tmp_path, previous_counts=PREVIOUS, force=True)
         assert (tmp_path / "export-dataset.csv").read_text() != "ancien"
     else:
         with pytest.raises(GuardError):
-            fetch_catalog(tmp_path, previous_count=100)
-        assert (tmp_path / "export-dataset.csv").read_text() == "ancien"
+            fetch_catalog(tmp_path, previous_counts=PREVIOUS)
+        # un export refusé : tous les anciens fichiers restent
+        for name in ("export-dataset.csv", "export-dataservice.csv", "export-reuse.csv"):
+            assert (tmp_path / name).read_text() == "ancien"

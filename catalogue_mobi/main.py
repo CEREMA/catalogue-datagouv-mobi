@@ -40,10 +40,12 @@ from catalogue_mobi.guards import GuardError
 from catalogue_mobi.infra_catalog import fetch_catalog
 from catalogue_mobi.infra_grist import GristApi
 from catalogue_mobi.infra_csv import (
+    read_dataservices,
     read_datasets,
     read_ontology,
     read_organizations,
     read_resource_stats,
+    read_reuses,
 )
 from catalogue_mobi.infra_postgres import (
     PostgresDatasetMatcher,
@@ -53,7 +55,7 @@ from catalogue_mobi.infra_postgres import (
     dataset_texts,
     export_view,
     init_db,
-    last_export_count,
+    last_export_counts,
     legal_categories,
     missing_legal_category_labels,
     missing_sirens,
@@ -72,6 +74,7 @@ from catalogue_mobi.infra_postgres import (
 from catalogue_mobi.infra_sirene import lookup_legal_categories, lookup_sirens
 from catalogue_mobi.mots_cles import KeywordIndex, RuleIndex
 from catalogue_mobi.pipeline import (
+    catalog_rows,
     dataset_documents,
     dataset_metadata,
     embed_pending,
@@ -84,7 +87,7 @@ from catalogue_mobi.producteurs import classification
 
 
 def fetch(args, conn):
-    return fetch_catalog(previous_count=last_export_count(conn), force=args.force)
+    return fetch_catalog(previous_counts=last_export_counts(conn), force=args.force)
 
 
 def embed(args, conn):
@@ -114,8 +117,8 @@ def embed(args, conn):
 
 
 def sync_datasets(args, conn, dataset_store):
-    print("Chargement des jeux de données...")
-    rows = read_datasets()
+    print("Chargement des jeux de données, API et réutilisations...")
+    rows = catalog_rows(read_datasets(), read_dataservices(), read_reuses())
     if args.limit:
         rows = rows[: args.limit]
     dataset_store.sync(dataset_documents(rows, with_archived=args.with_archived))
@@ -271,9 +274,7 @@ def update(args, conn):
     try:
         for step, func in UPDATE_STEPS:
             result = func(args, conn)
-            if step == "fetch":
-                record["nb_jeux_export"] = result
-            elif step == "push-grist":
+            if step in ("fetch", "push-grist"):
                 record.update(result)
         record["statut"] = "forcé" if args.force else "ok"
     except GuardError as erreur:

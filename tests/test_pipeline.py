@@ -5,6 +5,7 @@ from catalogue_mobi.constants import (
     GRIST_DESCRIPTION_MAX_CHARS,
 )
 from catalogue_mobi.pipeline import (
+    catalog_rows,
     dataset_documents,
     dataset_metadata,
     embed_pending,
@@ -133,6 +134,7 @@ def test_dataset_metadata():
     def row(id, archived):
         return {
             "id": id,
+            "categorie": "dataset",
             "url": f"https://www.data.gouv.fr/datasets/{id}",
             "organization": "Cerema",
             "organization_id": "534fff",
@@ -151,6 +153,7 @@ def test_dataset_metadata():
     rows = [row("a", "False"), row("b", "2024-03-21T12:26:15.234000")]
 
     common = {
+        "categorie": "dataset",
         "organization_id": "534fff",
         "quality_score": "0.78",
         "reuses": "3",
@@ -178,11 +181,71 @@ def test_dataset_metadata():
     ]
 
 
+def test_catalog_rows_maps_api_and_reuses_onto_dataset_columns():
+    dataset = {"id": "d", "title": "Comptages vélo", "resources_formats": "csv"}
+    api = {
+        "id": "a",
+        "title": "API Mobilités",
+        "description": "Itinéraires",
+        "tags": "transport",
+        "archived": "False",
+        "url": "https://www.data.gouv.fr/dataservices/api-mobilites",
+        "organization": "Cerema",
+        "organization_id": "534fff",
+        "quality_score": "0.9",
+        "metric.reuses": "4",
+        "metric.views": "12",
+        "created_at": "2024-01-01T00:00:00",
+        "metadata_modified_at": "2026-11-05T13:21:25",
+        "harvest.modified_at": "2026-11-01T00:00:00",
+    }
+    reuse = {
+        **api,
+        "id": "r",
+        "url": "https://www.data.gouv.fr/reuses/carte-velo",
+        "last_modified": "2026-12-08T23:27:29",
+    }
+
+    rows = catalog_rows([dataset], [api], [reuse])
+
+    assert rows[0] == {**dataset, "categorie": "dataset"}
+    assert rows[1] == {
+        "id": "a",
+        "title": "API Mobilités",
+        "description": "Itinéraires",
+        "tags": "transport",
+        "archived": "False",
+        "url": "https://www.data.gouv.fr/dataservices/api-mobilites",
+        "organization": "Cerema",
+        "organization_id": "534fff",
+        "quality_score": "0.9",
+        "metric.reuses": "4",
+        "metric.views": "12",
+        "created_at": "2024-01-01T00:00:00",
+        "last_modified": "2026-11-05T13:21:25",
+        "harvest.modified_at": None,  # date des données : jeux seulement
+        "resources_formats": None,
+        "categorie": "api",
+    }
+    assert rows[2] == {
+        **rows[1],
+        "id": "r",
+        "url": "https://www.data.gouv.fr/reuses/carte-velo",
+        "quality_score": None,
+        "metric.reuses": None,
+        "last_modified": "2026-12-08T23:27:29",
+        "categorie": "reutilisation",
+    }
+    # mêmes textes et métadonnées que les jeux
+    assert [d.id for d in dataset_documents(rows[1:])] == ["a", "r"]
+    assert dataset_metadata(rows[1:])[1]["formats"] is None
+
+
 def test_dataset_metadata_truncates_description():
     row = {
         k: ""
         for k in [
-            "id", "url", "organization_id", "quality_score", "metric.reuses",
+            "id", "categorie", "url", "organization_id", "quality_score", "metric.reuses",
             "metric.views", "created_at", "last_modified", "harvest.modified_at",
             "archived",
             "resources_formats", "tags",

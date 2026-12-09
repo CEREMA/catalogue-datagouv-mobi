@@ -12,8 +12,10 @@ from psycopg2 import sql
 from psycopg2.extras import execute_values
 
 from catalogue_mobi.constants import (
+    CATEGORIE_DATASET,
     DATASET_TABLE,
     EMBEDDING_DIM,
+    EXPORT_COUNT_COLUMNS,
     IMPORT_COLUMNS,
     KEYWORD_TABLE,
     LEGAL_CATEGORY_TABLE,
@@ -53,7 +55,8 @@ ALTER TABLE dataset
     ADD COLUMN IF NOT EXISTS formats TEXT,
     ADD COLUMN IF NOT EXISTS schemas TEXT,
     ADD COLUMN IF NOT EXISTS tags TEXT,
-    ADD COLUMN IF NOT EXISTS description TEXT;
+    ADD COLUMN IF NOT EXISTS description TEXT,
+    ADD COLUMN IF NOT EXISTS categorie TEXT;
 
 CREATE TABLE IF NOT EXISTS organization (
     id TEXT PRIMARY KEY,
@@ -120,7 +123,7 @@ CREATE TABLE IF NOT EXISTS dataset_rule (
 );
 
 -- Journal des runs de `update` (copié dans la table Imports de Grist).
--- `nb_jeux_export` : lignes du dernier export accepté, base du garde-fou de
+-- `nb_*_export` : lignes des derniers exports acceptés, base du garde-fou de
 -- `fetch`. Hors de `reset-db` : c'est l'historique.
 CREATE TABLE IF NOT EXISTS imports (
     id SERIAL PRIMARY KEY,
@@ -135,6 +138,9 @@ CREATE TABLE IF NOT EXISTS imports (
     nb_obsoletes INTEGER,
     nb_supprimes INTEGER
 );
+ALTER TABLE imports
+    ADD COLUMN IF NOT EXISTS nb_api_export INTEGER,
+    ADD COLUMN IF NOT EXISTS nb_reutilisations_export INTEGER;
 
 -- Empreinte de ce que le code a écrit dans chaque ligne Grist (clé en JSON) :
 -- seules les lignes modifiées sont renvoyées. Perdue (reset-db, restore-db),
@@ -181,8 +187,11 @@ LEFT JOIN sirene s ON s.siren = o.siren
 LEFT JOIN categorie_juridique cj ON cj.code = s.nature_juridique
 WHERE EXISTS (SELECT 1 FROM dataset d WHERE d.organization_id = o.id);
 
+-- Un « jeu » est une fiche data.gouv : jeu de données, API ou réutilisation
+-- (`categorie`)
 CREATE VIEW grist_jeux AS
 SELECT d.id AS id_jeu,
+       d.categorie,
        d.label AS titre,
        d.url,
        d.organization_id AS organisation,
@@ -200,11 +209,11 @@ SELECT d.id AS id_jeu,
 FROM dataset d;
 
 -- Variante allégée pour l'import manuel (Grist limite un fichier à 30 Mo) et
--- pour `push-grist` : description courte, pas d'url (formule Grist :
--- "https://www.data.gouv.fr/datasets/" + $id_jeu), pas de vues (elles
+-- pour `push-grist` : description courte, pas d'url (formule Grist selon
+-- `categorie`, cf. docs/grist.md), pas de vues (elles
 -- changent pour tous les jeux à chaque export : tout serait réécrit chaque jour)
 CREATE VIEW grist_jeux_court AS
-SELECT id_jeu, titre, organisation, left(description, 50) AS description,
+SELECT id_jeu, categorie, titre, organisation, left(description, 50) AS description,
        mots_cles, formats, schemas, cree_le, fiche_modifiee_le, donnees_maj_le,
        archive_le, score_qualite, reutilisations
 FROM grist_jeux;
@@ -523,6 +532,7 @@ def save_keyword_matches(conn, rows: Iterable[dict]) -> int:
 
 DATASET_METADATA_FIELDS = [
     "id",
+    "categorie",
     "url",
     "organization_id",
     "quality_score",
@@ -550,6 +560,7 @@ def update_dataset_metadata(conn, rows: list[dict]) -> int:
         )
         cur.execute(
             "UPDATE dataset AS d SET "
+            "categorie = NULLIF(s.categorie, ''), "
             "url = NULLIF(s.url, ''), "
             "organization_id = NULLIF(s.organization_id, ''), "
             "quality_score = NULLIF(s.quality_score, '')::double precision, "
@@ -578,7 +589,8 @@ def update_resource_stats(conn, rows: list[dict]) -> int:
     ressources ; sans ressource, la date de la fiche (`last_modified`).
     Métadonnées des jeux à charger avant. Vérifié contre l'API sur un
     échantillon (écarts de quelques secondes possibles : fiche retouchée
-    après la publication de l'export)."""
+    après la publication de l'export). Jeux de données seulement : vide pour
+    les API et réutilisations, qui n'ont pas de ressources."""
     with conn.cursor() as cur:
         _to_staging(
             cur,
@@ -593,7 +605,8 @@ def update_resource_stats(conn, rows: list[dict]) -> int:
             "schemas = NULLIF(s.schemas, '') "
             "FROM dataset AS d2 "
             "LEFT JOIN staging_resources s ON s.id = d2.id "
-            "WHERE d.id = d2.id;"
+            "WHERE d.id = d2.id AND d.categorie = %s;",
+            (CATEGORIE_DATASET,),
         )
         updated = cur.rowcount
     conn.commit()
@@ -825,15 +838,21 @@ class PostgresPushStore:
 # --- Journal des runs -------------------------------------------------------
 
 
-def last_export_count(conn) -> int | None:
-    """Lignes du dernier export des jeux accepté par `fetch`."""
+def last_export_counts(conn) -> dict[str, int | None]:
+    """Lignes des derniers exports acceptés par `fetch`, par colonne du
+    journal (None : jamais enregistré)."""
+    counts = {}
     with conn.cursor() as cur:
-        cur.execute(
-            "SELECT nb_jeux_export FROM imports WHERE nb_jeux_export IS NOT NULL "
-            "ORDER BY id DESC LIMIT 1;"
-        )
-        row = cur.fetchone()
-    return row[0] if row else None
+        for column in EXPORT_COUNT_COLUMNS.values():
+            cur.execute(
+                sql.SQL(
+                    "SELECT {col} FROM imports WHERE {col} IS NOT NULL "
+                    "ORDER BY id DESC LIMIT 1;"
+                ).format(col=sql.Identifier(column))
+            )
+            row = cur.fetchone()
+            counts[column] = row[0] if row else None
+    return counts
 
 
 def save_import(conn, record: dict) -> dict:

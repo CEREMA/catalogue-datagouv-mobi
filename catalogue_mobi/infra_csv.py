@@ -6,6 +6,8 @@ from catalogue_mobi.constants import (
     DATASET_COLUMNS,
     DATASET_METADATA_COLUMNS,
     DATASET_PATH,
+    DATASERVICE_AS_DATASET,
+    DATASERVICE_PATH,
     ONTOLOGY_PATH,
     ORGANIZATION_COLUMNS,
     ORGANIZATION_PATH,
@@ -16,6 +18,8 @@ from catalogue_mobi.constants import (
     RESOURCE_MODIFIED,
     RESOURCE_PATH,
     RESOURCE_SCHEMA,
+    REUSE_AS_DATASET,
+    REUSE_PATH,
 )
 
 
@@ -31,6 +35,22 @@ def read_datasets(path: Path = DATASET_PATH) -> list[dict]:
         infer_schema=False,
     )
     return df.to_dicts()
+
+
+def _read_columns(path: Path, mapping: dict[str, str | None]) -> list[dict]:
+    """Lignes d'un export, réduites aux colonnes lues par `mapping`."""
+    columns = sorted({c for c in mapping.values() if c})
+    return pl.read_csv(
+        path, separator=";", columns=columns, infer_schema=False
+    ).to_dicts()
+
+
+def read_dataservices(path: Path = DATASERVICE_PATH) -> list[dict]:
+    return _read_columns(path, DATASERVICE_AS_DATASET)
+
+
+def read_reuses(path: Path = REUSE_PATH) -> list[dict]:
+    return _read_columns(path, REUSE_AS_DATASET)
 
 
 def count_rows(path: Path) -> int:
