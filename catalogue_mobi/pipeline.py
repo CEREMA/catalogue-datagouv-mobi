@@ -9,8 +9,13 @@ from catalogue_mobi.constants import (
     BADGE_COMPANY,
     BADGE_LOCAL_AUTHORITY,
     BADGE_PUBLIC_SERVICE,
+    CATEGORIE_API,
+    CATEGORIE_DATASET,
+    CATEGORIE_REUTILISATION,
+    DATASERVICE_AS_DATASET,
     EMBED_PROGRESS_DOCS,
     GRIST_DESCRIPTION_MAX_CHARS,
+    REUSE_AS_DATASET,
 )
 from catalogue_mobi.ports import Document, DocumentStore, Embedder, Vector
 from catalogue_mobi.producteurs import siren
@@ -36,6 +41,29 @@ def ontology_documents(rows: Iterable[dict]) -> list[Document]:
         )
         for row in rows
     ]
+
+
+def _as_dataset(row: dict, mapping: dict[str, str | None]) -> dict:
+    return {key: row[column] if column else None for key, column in mapping.items()}
+
+
+def catalog_rows(
+    datasets: Iterable[dict], dataservices: Iterable[dict], reuses: Iterable[dict]
+) -> list[dict]:
+    """Fiches data.gouv traitées comme des jeux de données : jeux, API et
+    réutilisations, ces deux dernières aux colonnes de l'export des jeux
+    (cf. `DATASERVICE_AS_DATASET`), chacune avec sa `categorie`."""
+    return (
+        [{**row, "categorie": CATEGORIE_DATASET} for row in datasets]
+        + [
+            {**_as_dataset(row, DATASERVICE_AS_DATASET), "categorie": CATEGORIE_API}
+            for row in dataservices
+        ]
+        + [
+            {**_as_dataset(row, REUSE_AS_DATASET), "categorie": CATEGORIE_REUTILISATION}
+            for row in reuses
+        ]
+    )
 
 
 def dataset_documents(
@@ -66,6 +94,7 @@ def dataset_metadata(rows: Iterable[dict]) -> list[dict]:
     return [
         {
             "id": row["id"],
+            "categorie": row["categorie"],
             "url": row["url"],
             "organization_id": row["organization_id"],
             "quality_score": row["quality_score"],

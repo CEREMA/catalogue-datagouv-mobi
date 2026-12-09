@@ -246,10 +246,10 @@ Objectif : `make update` en cron sur une petite VM sans GPU.
 
 ### Rattachements poussés : rang ≤ 3
 
-`SHORT_MAX_RANK` passe de 5 à 3 (mémoire du document Grist) ; toujours
-distance < 0,5. `attach` calcule toujours 5 rangs (`DEFAULT_K`) : le seuil
-peut remonter sans recalcul. Les couples trouvés par une règle restent
-poussés même avec une exclusion (`regles_exclus`), la décision est dans Grist.
+`SHORT_MAX_RANK` passe de 5 à 3 (mémoire du document Grist) ; toujours distance
+< 0,5. `attach` calcule toujours 5 rangs (`DEFAULT_K`) : le seuil peut remonter
+sans recalcul. Les couples trouvés par une règle restent poussés même avec une
+exclusion (`regles_exclus`), la décision est dans Grist.
 
 ### Jeux : vues retirées du push, formats triés
 
@@ -257,3 +257,18 @@ Premier `make update` complet : 75 416 jeux réécrits sur 75 588. Entre deux
 exports, `vues` change pour tous les jeux (métrique recalculée par data.gouv),
 et `formats` change d'ordre pour 32 445 (même contenu). `vues` n'est plus
 poussée (toujours dans `make export`) ; les formats sont triés à la lecture.
+
+## 09/12/2026
+
+### API et réutilisations
+
+Les API (`export-dataservice`) et réutilisations (`export-reuse`) sont traitées
+exactement comme les jeux : mêmes textes, embeddings, mots-clés et règles, mêmes
+critères de rattachement, même table (`dataset` en base, `Jeux` dans Grist),
+distinguées par `categorie` (`dataset`, `api`, `reutilisation`). Noms inchangés
+: un « jeu » est une fiche data.gouv.
+
+- Mapping de colonnes vers colonnes existantes
+- **Garde-fou** : chacun des trois exports comparé au dernier accepté
+- **Premier push** avec `INITIAL=1` : leurs rattachements n'entrent pas dans la
+  file `a_valider`

@@ -13,12 +13,21 @@ CATALOG_API_URL = (
 # préfixe du titre de la ressource data.gouv -> nom du fichier local
 CATALOG_EXPORTS = {
     "export-dataset": "export-dataset.csv",
+    "export-dataservice": "export-dataservice.csv",
+    "export-reuse": "export-reuse.csv",
     "export-organization": "export-organization.csv",
     "export-resource": "export-resource.csv",
 }
 DATASET_PATH = CATALOG_DIR / "export-dataset.csv"
+DATASERVICE_PATH = CATALOG_DIR / "export-dataservice.csv"
+REUSE_PATH = CATALOG_DIR / "export-reuse.csv"
 ORGANIZATION_PATH = CATALOG_DIR / "export-organization.csv"
 RESOURCE_PATH = CATALOG_DIR / "export-resource.csv"
+
+# Catégorie d'une fiche data.gouv
+CATEGORIE_DATASET = "dataset"
+CATEGORIE_API = "api"
+CATEGORIE_REUTILISATION = "reutilisation"
 
 DATASET_COLUMNS = ["id", "title", "description", "tags", "archived"]
 DATASET_METADATA_COLUMNS = [
@@ -33,6 +42,31 @@ DATASET_METADATA_COLUMNS = [
     "harvest.modified_at",
     "resources_formats",
 ]
+
+# Mapping colonnes API et réutilisations
+DATASERVICE_AS_DATASET = {
+    "id": "id",
+    "title": "title",
+    "description": "description",
+    "tags": "tags",
+    "archived": "archived",
+    "url": "url",
+    "organization": "organization",
+    "organization_id": "organization_id",
+    "quality_score": "quality_score",
+    "metric.reuses": "metric.reuses",
+    "metric.views": "metric.views",
+    "created_at": "created_at",
+    "last_modified": "metadata_modified_at",
+    "harvest.modified_at": None,
+    "resources_formats": None,
+}
+REUSE_AS_DATASET = {
+    **DATASERVICE_AS_DATASET,
+    "quality_score": None,
+    "metric.reuses": None,
+    "last_modified": "last_modified",
+}
 
 ORGANIZATION_COLUMNS = [
     "id",
@@ -107,9 +141,15 @@ DEFAULT_ENCODE_BATCH_SIZE = 32
 DEFAULT_DB_BATCH_SIZE = 1024
 EMBED_PROGRESS_DOCS = 256  # avancement affiché tous les N documents embeddés
 
-# Garde-fou de `fetch` : export des jeux refusé s'il compte moins de ce ratio
-# de lignes du dernier export accepté
+# Garde-fou de `fetch` : exports refusés si l'un d'eux compte moins de ce
+# ratio de lignes du dernier export accepté. Export contrôlé -> colonne du
+# journal `imports` qui garde son nombre de lignes
 FETCH_MIN_RATIO = 0.95
+EXPORT_COUNT_COLUMNS = {
+    DATASET_PATH.name: "nb_jeux_export",
+    DATASERVICE_PATH.name: "nb_api_export",
+    REUSE_PATH.name: "nb_reutilisations_export",
+}
 
 # Push vers Grist (`push-grist`) : ids des tables dans le document Grist
 GRIST_TABLE_ORGANISATIONS = "Organisations"
@@ -139,6 +179,8 @@ IMPORT_COLUMNS = [
     "etape_en_echec",
     "message",
     "nb_jeux_export",
+    "nb_api_export",
+    "nb_reutilisations_export",
     "nb_jeux",
     "nb_nouveaux",
     "nb_modifies",

@@ -6,8 +6,9 @@ des données de data.gouv.fr », sous un nom daté
 dans data/catalog/, en écrasant les précédents.
 
 Garde-fou : les exports sont d'abord téléchargés dans data/catalog/nouveau/ ;
-un export des jeux tronqué (cf. `check_export_count`) est refusé et les
-anciens fichiers restent en place.
+si l'export des jeux, des API ou des réutilisations est tronqué (cf.
+`check_export_count`), tous sont refusés et les anciens fichiers restent en
+place.
 """
 
 from pathlib import Path
@@ -16,10 +17,10 @@ from catalogue_mobi.constants import (
     CATALOG_API_URL,
     CATALOG_DIR,
     CATALOG_EXPORTS,
-    DATASET_PATH,
+    EXPORT_COUNT_COLUMNS,
     FETCH_MIN_RATIO,
 )
-from catalogue_mobi.guards import check_export_count
+from catalogue_mobi.guards import GuardError, check_export_count
 from catalogue_mobi.infra_csv import count_rows
 from catalogue_mobi.infra_http import download, get_json
 
@@ -44,11 +45,13 @@ def latest_export_urls(resources: list[dict]) -> dict[str, str]:
 
 def fetch_catalog(
     directory: Path = CATALOG_DIR,
-    previous_count: int | None = None,
+    previous_counts: dict[str, int | None] | None = None,
     force: bool = False,
-) -> int:
-    """Télécharge les exports et retourne le nombre de lignes de celui des
-    jeux. `previous_count` : lignes du dernier export accepté."""
+) -> dict[str, int]:
+    """Télécharge les exports. Retourne, par colonne du journal
+    (`EXPORT_COUNT_COLUMNS`), le nombre de lignes des exports contrôlés ;
+    `previous_counts` : celui des derniers exports acceptés."""
+    previous_counts = previous_counts or {}
     staging = directory / "nouveau"
     staging.mkdir(parents=True, exist_ok=True)
     for filename, url in latest_export_urls(
@@ -56,10 +59,19 @@ def fetch_catalog(
     ).items():
         print(f"Téléchargement de {url}")
         download(url, staging / filename)
-    count = count_rows(staging / DATASET_PATH.name)
-    print(f"Export des jeux : {count} lignes (dernier accepté : {previous_count})")
-    if not force:
-        check_export_count(count, previous_count, FETCH_MIN_RATIO)
+    counts, refusals = {}, []
+    for filename, column in EXPORT_COUNT_COLUMNS.items():
+        count = counts[column] = count_rows(staging / filename)
+        previous = previous_counts.get(column)
+        print(f"{filename} : {count} lignes (dernier accepté : {previous})")
+        try:
+            check_export_count(count, previous, FETCH_MIN_RATIO, filename)
+        except GuardError as erreur:
+            refusals.append(str(erreur))
+    if refusals and not force:
+        raise GuardError(" ".join(refusals) + " Anciens fichiers conservés.")
+    if refusals:
+        print("Garde-fou ignoré (--force) : " + " ".join(refusals))
     for filename in CATALOG_EXPORTS.values():
         (staging / filename).replace(directory / filename)
-    return count
+    return counts

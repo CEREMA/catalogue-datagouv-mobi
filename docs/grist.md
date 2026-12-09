@@ -16,6 +16,14 @@ Celles des vues poussées (`grist_organisations`, `grist_jeux_court`,
 | Rattachements | `obsolete_le` | **Date** |
 
 Clés : `id_organisation`, `id_jeu`, `id_sous_theme`, `jeu` + `sous_theme`.
+Un « jeu » est une fiche data.gouv : `categorie` vaut `dataset`, `api` ou
+`reutilisation` (Text ou Choice). `url` de Jeux :
+
+```python
+chemin = {"api": "dataservices", "reutilisation": "reuses"}.get($categorie, "datasets")
+return "https://www.data.gouv.fr/%s/%s" % (chemin, $id_jeu)
+```
+
 Jeux : pas de `vues` (elles changent pour tous les jeux à chaque export, tout
 serait réécrit chaque jour) ; seulement dans `make export`.
 `jeu`, `sous_theme`, `organisation` : Référence ou Text.
@@ -37,7 +45,9 @@ serait réécrit chaque jour) ; seulement dans `make export`.
 | --------------------------------------------- | -------------------- |
 | `importe_le`                                  | **DateTime** (Paris) |
 | `statut`, `etape_en_echec`, `message`         | Text                 |
-| `nb_jeux_export`, `nb_jeux`, `nb_nouveaux`,   | Integer              |
-| `nb_modifies`, `nb_obsoletes`, `nb_supprimes` | Integer              |
+| `nb_jeux_export`, `nb_api_export`,           | Integer              |
+| `nb_reutilisations_export`, `nb_jeux`,        | Integer              |
+| `nb_nouveaux`, `nb_modifies`, `nb_obsoletes`, | Integer              |
+| `nb_supprimes`                                | Integer              |
 
 Alerte : en rouge si le dernier `importe_le` a plus de 2 jours.

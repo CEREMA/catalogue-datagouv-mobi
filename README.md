@@ -33,7 +33,8 @@ de données du domaine mobilité/transport, puis, pour chaque thème :
 
 ## Principe
 
-Chaque jeu non archivé de data.gouv.fr (~75k) est rattaché à l'ontologie
+Chaque fiche non archivée de data.gouv.fr (~75k jeux de données, ~1,6k API, ~8k
+réutilisations, colonne `categorie`) est rattachée à l'ontologie
 (`data/ontology/ontologie_v3.csv`) de trois façons, stockées séparément :
 
 - **mots-clés** (baseline, méthode historique) : un des `mots_cles_indicatifs`
@@ -146,7 +147,8 @@ CPU), jusqu'au push vers Grist.
 2. Document Grist créé à la main : cf [docs/grist.md](docs/grist.md).
 3. `make push-grist-dry`, puis la première fois `make push-grist INITIAL=1`
    (lignes déjà présentes hors de la file à valider), avec `FORCE=1` si le
-   dry-run montre des retraits attendus (document importé avec d'autres filtres).
+   dry-run montre des retraits attendus (document importé avec d'autres
+   filtres).
 4. Cron (`crontab -e` ; PATH : cron ne voit pas `~/.local/bin`, où est `uv`) :
 
    ```cron
@@ -156,8 +158,8 @@ CPU), jusqu'au push vers Grist.
 
 Le push n'envoie que la différence avec le document, relu à chaque run, et
 n'écrit que les colonnes du code (empreintes des lignes écrites en base,
-`grist_push`). Rattachement disparu : supprimé s'il n'a
-jamais été validé, sinon daté dans `obsolete_le`.
+`grist_push`). Rattachement disparu : supprimé s'il n'a jamais été validé, sinon
+daté dans `obsolete_le`.
 
 Garde-fous (`FORCE=1` pour passer outre) : export des jeux < 95 % du dernier
 accepté ; plus de max(500, 2 %) lignes retirées d'une table. Chaque run est
