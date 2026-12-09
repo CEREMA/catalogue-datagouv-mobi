@@ -11,6 +11,18 @@ from pathlib import Path
 from catalogue_mobi.constants import USER_AGENT
 
 RETRIES = 6
+MAX_WAIT = 60  # secondes, plafond de l'attente croissante
+
+
+class ApiUnavailable(RuntimeError):
+    """Une API reste injoignable ou saturée après toutes les reprises."""
+
+
+def _retry_after(erreur: urllib.error.HTTPError) -> int:
+    """Attente demandée par le serveur (en-tête Retry-After en secondes), 0
+    sinon."""
+    value = erreur.headers.get("Retry-After") if erreur.headers else None
+    return int(value) if value and value.isdigit() else 0
 
 
 def _request(url: str, accept: str = "application/json") -> urllib.request.Request:
@@ -19,11 +31,13 @@ def _request(url: str, accept: str = "application/json") -> urllib.request.Reque
     )
 
 
-def get_json(url: str, not_found=None):
+def get_json(url: str, not_found=None, retries: int = RETRIES):
     """JSON renvoyé par `url`, ou `not_found` sur 404/410. Les erreurs
-    passagères (429, 5xx, coupure réseau) sont retentées avec une attente
+    passagères (429, 5xx, coupure réseau) sont retentées `retries` fois :
+    après l'attente demandée par le serveur (Retry-After), sinon une attente
     croissante."""
-    for essai in range(RETRIES):
+    for essai in range(retries):
+        attente = 0
         try:
             with urllib.request.urlopen(_request(url), timeout=30) as reponse:
                 return json.load(reponse)
@@ -32,6 +46,7 @@ def get_json(url: str, not_found=None):
                 return not_found
             if erreur.code != 429 and erreur.code < 500:
                 raise
+            attente = _retry_after(erreur)
         except (
             urllib.error.URLError,
             http.client.HTTPException,
@@ -39,8 +54,8 @@ def get_json(url: str, not_found=None):
             ConnectionError,
         ):
             pass
-        time.sleep(2**essai)
-    raise RuntimeError(f"API injoignable : {url}")
+        time.sleep(attente or min(2**essai, MAX_WAIT))
+    raise ApiUnavailable(f"API injoignable : {url}")
 
 
 def download(url: str, dest: Path) -> None:

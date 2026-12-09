@@ -96,6 +96,8 @@ BADGE_ASSOCIATION = "association"
 SIRENE_API_URL = "https://recherche-entreprises.api.gouv.fr/search"
 INSEE_CJ_API_URL = "https://api.insee.fr/metadonnees/V1/codes/cj/n3"
 SIRENE_DELAY = 0.2  # secondes entre deux requêtes : l'API en accepte 7 par seconde
+SIRENE_SAVE_EVERY = 50  # SIREN enregistrés en cache par lot
+SIRENE_RETRIES = 20
 USER_AGENT = "catalogue-mobi (+https://github.com/CEREMA/catalogue-datagouv-mobi)"
 
 # Tables PostgreSQL

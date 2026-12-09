@@ -34,11 +34,13 @@ from catalogue_mobi.constants import (
     GRIST_VALIDATION_COLUMN,
     IMPORT_COLUMNS,
     ONTOLOGY_TABLE,
+    SIRENE_SAVE_EVERY,
 )
 from catalogue_mobi.grist_sync import Desired, SchemaError, TableSpec, push
 from catalogue_mobi.guards import GuardError
 from catalogue_mobi.infra_catalog import fetch_catalog
 from catalogue_mobi.infra_grist import GristApi
+from catalogue_mobi.infra_http import ApiUnavailable
 from catalogue_mobi.infra_csv import (
     read_dataservices,
     read_datasets,
@@ -154,18 +156,37 @@ def attach(args, conn):
 
 
 def enrich(args, conn):
+    """Catégorie juridique des producteurs. Une API saturée n'arrête pas le
+    run : ce qui manque au cache est réinterrogé au run suivant."""
     sirens = missing_sirens(conn)
     print(f"{len(sirens)} SIREN à interroger")
+    batch, done = [], 0
+    try:
+        for row in lookup_sirens(sirens):
+            batch.append(row)
+            if len(batch) == SIRENE_SAVE_EVERY:
+                save_sirens(conn, batch)
+                done += len(batch)
+                batch = []
+                print(f"{done} / {len(sirens)} SIREN interrogés")
+    except ApiUnavailable as erreur:
+        print(f"SIRENE incomplet ({erreur}) : le reste au prochain run")
+    if batch:
+        save_sirens(conn, batch)
+        done += len(batch)
     if sirens:
-        save_sirens(conn, lookup_sirens(sirens))
+        print(f"{done} / {len(sirens)} SIREN enregistrés en cache")
     save_classifications(
         conn,
         [{"siren": s, **classification(nj)} for s, nj in legal_categories(conn)],
     )
     codes = missing_legal_category_labels(conn)
     print(f"{len(codes)} libellés de catégorie juridique à interroger")
-    if codes:
-        save_legal_category_labels(conn, lookup_legal_categories(codes))
+    try:
+        if codes:
+            save_legal_category_labels(conn, lookup_legal_categories(codes))
+    except ApiUnavailable as erreur:
+        print(f"Libellés incomplets ({erreur}) : le reste au prochain run")
 
 
 # Vues allégées de `export --short`, pour l'import manuel dans Grist
