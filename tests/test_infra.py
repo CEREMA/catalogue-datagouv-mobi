@@ -192,6 +192,22 @@ def test_get_json_waits_retry_after_then_gives_up(monkeypatch):
     monkeypatch.setattr(infra_http.time, "sleep", sleeps.append)
 
     with pytest.raises(infra_http.ApiUnavailable):
-        infra_http.get_json("https://api/search")
-    # au moins l'attente demandée, puis l'attente croissante habituelle
-    assert sleeps == [30, 30, 30, 30, 30, 32]
+        infra_http.get_json("https://api/search", retries=4)
+    assert sleeps == [30, 30, 30, 30]  # l'attente demandée, pas plus
+
+
+def test_get_json_backoff_is_capped(monkeypatch):
+    import urllib.error
+
+    from catalogue_mobi import infra_http
+
+    def down(request, timeout):
+        raise urllib.error.URLError("coupure")
+
+    sleeps = []
+    monkeypatch.setattr(infra_http.urllib.request, "urlopen", down)
+    monkeypatch.setattr(infra_http.time, "sleep", sleeps.append)
+
+    with pytest.raises(infra_http.ApiUnavailable):
+        infra_http.get_json("https://api/search", retries=8)
+    assert sleeps == [1, 2, 4, 8, 16, 32, 60, 60]

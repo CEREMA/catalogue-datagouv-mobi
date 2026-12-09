@@ -90,9 +90,10 @@ def test_enrich_keeps_saved_batches_when_api_stays_saturated(monkeypatch, capsys
     saved = []
 
     def lookup(numeros):
-        if numeros[0] == sirens[100]:
-            raise ApiUnavailable("API injoignable")
-        return [{"siren": n} for n in numeros]
+        for n in numeros:
+            if n == sirens[110]:
+                raise ApiUnavailable("API injoignable")
+            yield {"siren": n}
 
     monkeypatch.setattr(main, "SIRENE_SAVE_EVERY", 50)
     monkeypatch.setattr(main, "missing_sirens", lambda conn: sirens)
@@ -104,5 +105,5 @@ def test_enrich_keeps_saved_batches_when_api_stays_saturated(monkeypatch, capsys
 
     main.enrich(Namespace(), conn=None)  # ne lève pas : le reste au prochain run
 
-    assert len(saved) == 100
+    assert len(saved) == 110  # 2 lots complets et le lot en cours
     assert "SIRENE incomplet" in capsys.readouterr().out

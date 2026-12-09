@@ -160,13 +160,22 @@ def enrich(args, conn):
     run : ce qui manque au cache est réinterrogé au run suivant."""
     sirens = missing_sirens(conn)
     print(f"{len(sirens)} SIREN à interroger")
+    batch, done = [], 0
     try:
-        for i in range(0, len(sirens), SIRENE_SAVE_EVERY):
-            save_sirens(conn, lookup_sirens(sirens[i:][:SIRENE_SAVE_EVERY]))
-            done = min(i + SIRENE_SAVE_EVERY, len(sirens))
-            print(f"{done} / {len(sirens)} SIREN interrogés")
+        for row in lookup_sirens(sirens):
+            batch.append(row)
+            if len(batch) == SIRENE_SAVE_EVERY:
+                save_sirens(conn, batch)
+                done += len(batch)
+                batch = []
+                print(f"{done} / {len(sirens)} SIREN interrogés")
     except ApiUnavailable as erreur:
         print(f"SIRENE incomplet ({erreur}) : le reste au prochain run")
+    if batch:
+        save_sirens(conn, batch)
+        done += len(batch)
+    if sirens:
+        print(f"{done} / {len(sirens)} SIREN enregistrés en cache")
     save_classifications(
         conn,
         [{"siren": s, **classification(nj)} for s, nj in legal_categories(conn)],
